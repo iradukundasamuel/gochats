@@ -1,0 +1,22 @@
+{
+  "name": "GoChat",
+  "short_name": "GoChat",
+  "description": "Chat with friends and share status updates.",
+  "id": "/",
+  "start_url": "/app/chats",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1013",
+  "theme_color": "#2563eb",
+  "categories": ["social", "communication"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Chats", "url": "/app/chats" },
+    { "name": "Status", "url": "/app/status" }
+  ]
+}
