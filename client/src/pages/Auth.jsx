@@ -27,7 +27,7 @@ function AuthFrame({ title, subtitle, children, footer }) {
 export function Login() {
   const { setUser } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [form, setForm] = useState({ identifier: "", password: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -49,13 +49,13 @@ export function Login() {
   return (
     <AuthFrame
       title="Welcome back"
-      subtitle="Log in to continue your conversations."
+      subtitle="Log in with your email or phone number."
       footer={<>New here? <Link to="/signup">Create an account</Link></>}
     >
       <form onSubmit={submit} className="form">
         {error && <div className="alert">{error}</div>}
-        <label>Email
-          <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@gmail.com" autoComplete="email" />
+        <label>Email or phone number
+          <input required value={form.identifier} onChange={(e) => setForm({ ...form, identifier: e.target.value })} placeholder="you@gmail.com or +250788123456" autoComplete="username" />
         </label>
         <label>Password
           <input type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Your password" autoComplete="current-password" />
@@ -70,7 +70,8 @@ export function Signup() {
   const { setUser } = useAuth();
   const navigate = useNavigate();
   const fileRef = useRef();
-  const [form, setForm] = useState({ firstname: "", lastname: "", email: "", password: "" });
+  const [mode, setMode] = useState("email");
+  const [form, setForm] = useState({ firstname: "", lastname: "", contact: "", password: "" });
   const [photo, setPhoto] = useState(null);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
@@ -91,8 +92,8 @@ export function Signup() {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => fd.append(k, v));
       if (photo) fd.append("avatar", photo);
-      const { user } = await api.register(fd);
-      setUser(user);
+      const r = await api.registerStart(fd);
+      setUser(r.user);
       navigate("/app/chats", { replace: true });
     } catch (err) {
       setError(err.message);
@@ -104,7 +105,7 @@ export function Signup() {
   return (
     <AuthFrame
       title="Create your account"
-      subtitle="Add a profile picture so friends recognise you."
+      subtitle="Sign up with your email or phone number."
       footer={<>Already registered? <Link to="/login">Log in</Link></>}
     >
       <form onSubmit={submit} className="form">
@@ -122,13 +123,25 @@ export function Signup() {
             <input value={form.lastname} onChange={(e) => setForm({ ...form, lastname: e.target.value })} autoComplete="family-name" />
           </label>
         </div>
-        <label>Email
-          <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="you@gmail.com" autoComplete="email" />
+        <div className="segmented tabs-2">
+          <button type="button" className={mode === "email" ? "on" : ""} onClick={() => { setMode("email"); setForm({ ...form, contact: "" }); }}><Icon name="mail" size={16} /> Email</button>
+          <button type="button" className={mode === "phone" ? "on" : ""} onClick={() => { setMode("phone"); setForm({ ...form, contact: "" }); }}><Icon name="phone" size={16} /> Phone</button>
+        </div>
+        <label>{mode === "email" ? "Email" : "Phone number"}
+          <input
+            required
+            type={mode === "email" ? "email" : "tel"}
+            value={form.contact}
+            onChange={(e) => setForm({ ...form, contact: e.target.value })}
+            placeholder={mode === "email" ? "you@gmail.com" : "+250788123456"}
+            autoComplete={mode === "email" ? "email" : "tel"}
+          />
+          {mode === "phone" && <small className="hint">Include the country code, for example +250 for Rwanda.</small>}
         </label>
         <label>Password
           <input type="password" required minLength={6} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="At least 6 characters" autoComplete="new-password" />
         </label>
-        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "Creating…" : "Sign up"}</button>
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? "Creating account…" : "Create account"}</button>
       </form>
     </AuthFrame>
   );

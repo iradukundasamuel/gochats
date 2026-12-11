@@ -24,13 +24,44 @@ async function addColumn(table, column, definition) {
     if (rows.length === 0) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
+async function addIndex(table, name, createSql) {
+    const [rows] = await pool.query(`SHOW INDEX FROM ${table} WHERE Key_name = ?`, [name]);
+    if (rows.length === 0) await pool.query(createSql);
+}
+
+// Phone-only accounts have no email, so the email column must allow NULL.
+async function makeEmailOptional() {
+    const [rows] = await pool.query("SHOW COLUMNS FROM users LIKE 'email'");
+    if (rows[0] && rows[0].Null === "NO") await pool.query("ALTER TABLE users MODIFY email VARCHAR(80) NULL");
+}
+
 async function ensureSchema() {
     try {
         await addColumn("messages", "image_path", "VARCHAR(255) NULL");
         await addColumn("users", "avatar_path", "VARCHAR(255) NULL");
         await addColumn("users", "about", "VARCHAR(140) NULL");
+        await addColumn("users", "phone", "VARCHAR(20) NULL");
+        await addColumn("users", "verified", "TINYINT NOT NULL DEFAULT 1"); // old accounts stay verified
+        await makeEmailOptional();
+        await addIndex("users", "uq_users_phone", "CREATE UNIQUE INDEX uq_users_phone ON users (phone)");
 
+        await addColumn("messages", "receiver_id", "INT NULL");
         await addColumn("messages", "reply_to", "INT NULL");
+        await addIndex("messages", "idx_messages_receiver_id", "CREATE INDEX idx_messages_receiver_id ON messages (receiver_id)");
+        try {
+            await pool.query("UPDATE messages m JOIN users u ON u.email = m.receiver_m SET m.receiver_id = u.user_id WHERE m.receiver_id IS NULL");
+        } catch (e) {
+            console.error("Could not fill messages.receiver_id (old messages still work):", e.message);
+        }
+
+        await pool.query(`CREATE TABLE IF NOT EXISTS verification_codes (
+            user_id INT NOT NULL PRIMARY KEY,
+            code_hash VARCHAR(64) NOT NULL,
+            expires_at DATETIME NOT NULL,
+            attempts INT NOT NULL DEFAULT 0,
+            last_sent DATETIME NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
         await pool.query(`CREATE TABLE IF NOT EXISTS statuses (
             status_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,

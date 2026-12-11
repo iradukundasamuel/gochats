@@ -18,28 +18,34 @@ USE easymailer;
 
 -- ---------- PART 1: TABLES ----------
 
--- users: accounts, profile photo and about line
+-- users: accounts. Sign up with an email OR a phone number, verified by a code.
+-- verified = 0 until the code is entered. Old accounts stay verified (1).
 CREATE TABLE IF NOT EXISTS users (
   user_id     INT          NOT NULL AUTO_INCREMENT PRIMARY KEY,
   firstname   VARCHAR(30),
   lastname    VARCHAR(30),
-  email       VARCHAR(80)  NOT NULL UNIQUE,
+  email       VARCHAR(80)  UNIQUE,
+  phone       VARCHAR(20)  UNIQUE,
   password    VARCHAR(255) NOT NULL,
   avatar_path VARCHAR(255),
-  about       VARCHAR(140)
+  about       VARCHAR(140),
+  verified    TINYINT      NOT NULL DEFAULT 1
 );
 
--- messages: chat messages with an optional photo
+-- messages: chat messages with an optional photo and an optional reply (reply_to = id of the message answered)
 CREATE TABLE IF NOT EXISTS messages (
   mess_id    INT          NOT NULL AUTO_INCREMENT PRIMARY KEY,
   receiver_m VARCHAR(80)  NOT NULL,
+  receiver_id INT,
   subject    VARCHAR(30),
   message    TEXT         NOT NULL,
   sender_id  INT,
   image_path VARCHAR(255),
+  reply_to   INT,
   created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_messages_sender (sender_id),
-  INDEX idx_messages_receiver (receiver_m)
+  INDEX idx_messages_receiver (receiver_m),
+  INDEX idx_messages_receiver_id (receiver_id)
 );
 
 -- statuses: 24-hour status updates (type is image or text)
@@ -118,6 +124,19 @@ CREATE TABLE IF NOT EXISTS notices (
   INDEX idx_notices_user (user_id)
 );
 
+-- verification_codes: the 6-digit code sent by email or SMS (only a hash is stored)
+CREATE TABLE IF NOT EXISTS verification_codes (
+  user_id    INT         NOT NULL PRIMARY KEY,
+  code_hash  VARCHAR(64) NOT NULL,
+  expires_at DATETIME    NOT NULL,
+  attempts   INT         NOT NULL DEFAULT 0,
+  last_sent  DATETIME    NOT NULL,
+  created_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- If your database already exists from an earlier version, just start the app once:
+-- it adds the new columns (phone, verified, receiver_id, reply_to) by itself.
+
 -- Your admin account (password is a bcrypt hash)
 INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 ('Iradukunda', 'Samuel', 'iradukundas814@gmail.com', '$2b$10$pcXN2Zileiu1dUUSq.GYpuskyQiyYbaPEEA/eNIh.hhWc.PVPutZ2');
@@ -130,8 +149,24 @@ INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 -- See all users
 -- SELECT * FROM users;
 
--- Find a user by email
+-- Find a user by email or by phone
 -- SELECT * FROM users WHERE email = 'aline@gmail.com';
+-- SELECT * FROM users WHERE phone = '+250788123456';
+
+-- Sign up with a phone number (verified = 0 until the code is entered)
+-- INSERT INTO users (firstname, lastname, phone, password, verified) VALUES ('Aline', 'Uwase', '+250788123456', 'BCRYPT_HASH', 0);
+
+-- ===== Verification code =====
+-- Accounts waiting for their code
+-- SELECT user_id, firstname, email, phone FROM users WHERE verified = 0;
+
+-- Mark an account as verified by hand
+-- UPDATE users SET verified = 1 WHERE user_id = 1;
+-- DELETE FROM verification_codes WHERE user_id = 1;
+
+-- Remove signups that were never verified (the app does this after 1 day)
+-- DELETE FROM users WHERE verified = 0 AND user_id IN (SELECT user_id FROM verification_codes WHERE created_at < NOW() - INTERVAL 1 DAY);
+-- DELETE FROM verification_codes WHERE created_at < NOW() - INTERVAL 1 DAY;
 
 -- Change name and about line
 -- UPDATE users SET firstname = 'Aline', lastname = 'Uwase', about = 'Available' WHERE user_id = 1;
@@ -140,15 +175,25 @@ INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 -- UPDATE users SET avatar_path = 'uploads/photo.jpg' WHERE user_id = 1;
 -- UPDATE users SET avatar_path = NULL WHERE user_id = 1;
 
--- Search people
--- SELECT * FROM users WHERE firstname LIKE '%ali%' OR lastname LIKE '%ali%' OR email LIKE '%ali%';
+-- Search people by name
+-- SELECT * FROM users WHERE verified = 1 AND (firstname LIKE '%ali%' OR lastname LIKE '%ali%');
+
+-- Chat list of user 1: people they follow
+-- SELECT * FROM users WHERE verified = 1 AND user_id IN (SELECT following_id FROM follows WHERE follower_id = 1);
 
 -- ===== Messages =====
--- Send a message
--- INSERT INTO messages (receiver_m, message, sender_id) VALUES ('aline@gmail.com', 'Hello!', 1);
+-- Send a message from user 1 to user 2
+-- INSERT INTO messages (receiver_m, receiver_id, message, sender_id) VALUES ('aline@gmail.com', 2, 'Hello!', 1);
 
--- Messages I (id 1) sent to Aline
--- SELECT * FROM messages WHERE sender_id = 1 AND receiver_m = 'aline@gmail.com' ORDER BY created_at;
+-- Reply to message 5 (reply_to = the id of the message being answered)
+-- INSERT INTO messages (receiver_m, receiver_id, message, sender_id, reply_to) VALUES ('aline@gmail.com', 2, 'Yes, sure', 1, 5);
+
+-- The whole conversation between user 1 and user 2
+-- SELECT * FROM messages WHERE (sender_id = 1 AND receiver_id = 2) OR (sender_id = 2 AND receiver_id = 1) ORDER BY created_at;
+
+-- People user 1 has chatted with
+-- SELECT DISTINCT receiver_id FROM messages WHERE sender_id = 1;
+-- SELECT DISTINCT sender_id FROM messages WHERE receiver_id = 1;
 
 -- Edit or delete a message
 -- UPDATE messages SET message = 'Hello again' WHERE mess_id = 1;
@@ -158,8 +203,11 @@ INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 -- Add a post
 -- INSERT INTO posts (user_id, content) VALUES (1, 'Good morning everyone!');
 
--- Posts from the last 24 hours, newest first
--- SELECT * FROM posts WHERE created_at > NOW() - INTERVAL 24 HOUR ORDER BY created_at DESC;
+-- Posts from the last 24 hours, newest first (10 at a time)
+-- SELECT * FROM posts WHERE created_at > NOW() - INTERVAL 24 HOUR ORDER BY created_at DESC, post_id DESC LIMIT 10;
+
+-- The next 10 posts, older than post 40
+-- SELECT * FROM posts WHERE created_at > NOW() - INTERVAL 24 HOUR AND post_id < 40 ORDER BY created_at DESC, post_id DESC LIMIT 10;
 
 -- Delete posts older than 24 hours (the app does this automatically every hour)
 -- DELETE FROM post_likes WHERE post_id IN (SELECT post_id FROM posts WHERE created_at < NOW() - INTERVAL 24 HOUR);

@@ -3,7 +3,10 @@ import { api, fileUrl } from "../api";
 import { useAuth } from "../context";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
+import ImageViewer from "../components/ImageViewer";
 import { fmtAgo, fmtExpires } from "../utils";
+
+const PAGE = 10;
 
 function Comments({ post, onCount }) {
   const { user } = useAuth();
@@ -60,11 +63,12 @@ function Comments({ post, onCount }) {
   );
 }
 
-function PostCard({ post, onDeleted, startOpen }) {
+function PostCard({ post, onDeleted }) {
   const [liked, setLiked] = useState(post.liked);
   const [likes, setLikes] = useState(post.likes);
   const [count, setCount] = useState(post.comments);
-  const [open, setOpen] = useState(!!startOpen);
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState(false);
 
   useEffect(() => { setLiked(post.liked); setLikes(post.likes); setCount(post.comments); }, [post.liked, post.likes, post.comments]);
 
@@ -85,7 +89,7 @@ function PostCard({ post, onDeleted, startOpen }) {
   async function remove() {
     if (!confirm("Delete this post?")) return;
     await api.deletePost(post.id);
-    onDeleted();
+    onDeleted(post.id);
   }
 
   return (
@@ -99,7 +103,11 @@ function PostCard({ post, onDeleted, startOpen }) {
         {post.mine && <button className="icon-btn" onClick={remove} aria-label="Delete post"><Icon name="trash" size={18} /></button>}
       </header>
       {post.content && <p className="post-text">{post.content}</p>}
-      {post.image && <img className="post-img" src={fileUrl(post.image)} alt="Post" loading="lazy" />}
+      {post.image && (
+        <button type="button" className="img-btn" onClick={() => setView(true)} aria-label="Open image">
+          <img className="post-img" src={fileUrl(post.image)} alt="Post" loading="lazy" />
+        </button>
+      )}
       <div className="post-actions">
         <button className={`act ${liked ? "liked" : ""}`} onClick={like} aria-pressed={liked}>
           <Icon name="heart" size={19} fill={liked ? "currentColor" : "none"} /> {likes} {likes === 1 ? "like" : "likes"}
@@ -109,6 +117,14 @@ function PostCard({ post, onDeleted, startOpen }) {
         </button>
       </div>
       {open && <Comments post={post} onCount={setCount} />}
+      {view && (
+        <ImageViewer
+          images={[{ src: fileUrl(post.image), title: post.user?.name, subtitle: fmtAgo(post.createdAt), caption: post.content }]}
+          index={0}
+          onIndex={() => {}}
+          onClose={() => setView(false)}
+        />
+      )}
     </article>
   );
 }
@@ -176,36 +192,140 @@ function NewPost({ onPosted }) {
   );
 }
 
+function Skeleton() {
+  return (
+    <div className="card post skeleton" aria-hidden="true">
+      <div className="sk-row"><span className="sk sk-avatar" /><div className="grow"><span className="sk sk-line w40" /><span className="sk sk-line w25" /></div></div>
+      <span className="sk sk-line w90" />
+      <span className="sk sk-line w70" />
+      <span className="sk sk-block" />
+    </div>
+  );
+}
+
 export default function Feed() {
-  const scope = "following";
+  const [scope, setScope] = useState("all");
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [pending, setPending] = useState([]);
+  const [showTop, setShowTop] = useState(false);
+  const pageRef = useRef();
+  const sentinel = useRef();
+  const postsRef = useRef(posts);
+  postsRef.current = posts;
 
-  const load = useCallback(() => {
-    api.posts(scope).then((d) => { setPosts(d.posts); setLoading(false); }).catch(() => setLoading(false));
+  const toTop = (smooth = true) => pageRef.current?.scrollTo({ top: 0, behavior: smooth ? "smooth" : "instant" });
+
+  const loadFirst = useCallback(async () => {
+    setLoading(true);
+    setPending([]);
+    try {
+      const d = await api.posts(scope, { limit: PAGE });
+      setPosts(d.posts);
+      setHasMore(d.hasMore);
+    } finally {
+      setLoading(false);
+    }
   }, [scope]);
 
+  useEffect(() => { loadFirst(); toTop(false); }, [loadFirst]);
+
+  // next page: the posts older than the last one on screen
+  const loadMore = useCallback(async () => {
+    const list = postsRef.current;
+    if (!list.length) return;
+    setLoadingMore(true);
+    const last = list[list.length - 1];
+    try {
+      const d = await api.posts(scope, { limit: PAGE, beforeTime: last.createdAt, beforeId: last.id });
+      setPosts((cur) => {
+        const ids = new Set(cur.map((p) => p.id));
+        return [...cur, ...d.posts.filter((p) => !ids.has(p.id))];
+      });
+      setHasMore(d.hasMore);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [scope]);
+
+  // infinite scroll: load more shortly before the bottom is reached
   useEffect(() => {
-    setLoading(true);
-    load();
-    const t = setInterval(load, 30000);
+    const el = sentinel.current;
+    if (!el || !hasMore) return;
+    const io = new IntersectionObserver(
+      (entries) => { if (entries[0].isIntersecting && !loadingMore) loadMore(); },
+      { root: pageRef.current, rootMargin: "500px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, loadingMore, loadMore, posts.length]);
+
+  // every 30s: refresh counts, drop expired or deleted posts, collect brand new ones
+  useEffect(() => {
+    const t = setInterval(async () => {
+      try {
+        const d = await api.posts(scope, { limit: PAGE });
+        const cur = postsRef.current;
+        const byId = new Map(d.posts.map((p) => [p.id, p]));
+        const oldestFetched = d.hasMore ? new Date(d.posts[d.posts.length - 1].createdAt).getTime() : 0;
+        const newest = cur.length ? new Date(cur[0].createdAt).getTime() : 0;
+        const fresh = d.posts.filter((p) => {
+          if (cur.some((c) => c.id === p.id)) return false;
+          const time = new Date(p.createdAt).getTime();
+          return time > newest || (time === newest && p.id > cur[0].id);
+        });
+        setPosts((list) => list
+          .filter((p) => new Date(p.createdAt).getTime() + 86400000 > Date.now())
+          .filter((p) => byId.has(p.id) || new Date(p.createdAt).getTime() < oldestFetched)
+          .map((p) => (byId.has(p.id) ? { ...p, ...byId.get(p.id) } : p)));
+        if (fresh.length) {
+          if ((pageRef.current?.scrollTop || 0) < 120) setPosts((list) => [...fresh, ...list]);
+          else setPending((p) => [...fresh.filter((f) => !p.some((x) => x.id === f.id)), ...p]);
+        }
+      } catch { /* try again next time */ }
+    }, 30000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [scope]);
+
+  function showPending() {
+    setPosts((cur) => [...pending, ...cur]);
+    setPending([]);
+    toTop();
+  }
 
   return (
-    <div className="page feed-page">
+    <div className="page feed-page" ref={pageRef} onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 700)}>
       <div className="pane-head"><h2>Posts</h2></div>
-      <NewPost onPosted={load} />
-      {loading && <p className="muted pad">Loading…</p>}
+      <NewPost onPosted={() => { loadFirst(); toTop(); }} />
+      <div className="segmented">
+        <button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>Everyone</button>
+        <button className={scope === "following" ? "on" : ""} onClick={() => setScope("following")}>Following</button>
+      </div>
+
+      {pending.length > 0 && (
+        <button className="new-posts-pill" onClick={showPending}><Icon name="up" size={16} /> {pending.length} new {pending.length === 1 ? "post" : "posts"}</button>
+      )}
+
+      {loading && posts.length === 0 && <div className="post-list"><Skeleton /><Skeleton /><Skeleton /></div>}
       {!loading && posts.length === 0 && (
         <div className="empty small">
           <div className="empty-icon"><Icon name="feed" size={30} /></div>
-          <p>No posts from you or people you follow in the last 24 hours.</p>
+          <p>{scope === "following" ? "No posts from people you follow in the last 24 hours." : "No posts in the last 24 hours. Share the first one!"}</p>
         </div>
       )}
+
       <div className="post-list">
-        {posts.map((p) => <PostCard key={p.id} post={p} onDeleted={load} />)}
+        {posts.map((p) => <PostCard key={p.id} post={p} onDeleted={(id) => setPosts((cur) => cur.filter((x) => x.id !== id))} />)}
       </div>
+
+      {hasMore && <div ref={sentinel} className="sentinel">{loadingMore ? <div className="spinner" /> : null}</div>}
+      {!hasMore && posts.length > 0 && <p className="end-note">You are all caught up. Posts disappear after 24 hours.</p>}
+
+      {showTop && (
+        <button className="to-top" onClick={() => toTop()} aria-label="Back to top" title="Back to top"><Icon name="up" size={22} /></button>
+      )}
     </div>
   );
 }

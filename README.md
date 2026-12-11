@@ -3,7 +3,11 @@
 Express + MySQL/TiDB backend (JSON API) with a React (Vite) front end.
 
 ## Features
-- Chats with photo sharing, edit and delete of your own messages
+- Sign up with an email or a phone number and a password (no verification code)
+- Chats with photo sharing, replies to messages, edit and delete of your own messages
+- Image viewer: tap a photo to open it full screen, swipe or use arrows between photos, zoom and download
+- Typing indicator and instant new-message updates
+- The chat list shows only people you follow and people you already chat with. Use search to find anyone else.
 - Profile photo and "about" line
 - Posts with likes and comments. Every post is deleted automatically after 24 hours.
 - Follow and follow back, with Followers / Following lists

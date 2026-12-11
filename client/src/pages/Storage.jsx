@@ -75,10 +75,10 @@ export default function Storage() {
       <div className="status-list">
         {convos.length === 0 && <p className="muted pad">You have not sent any messages.</p>}
         {convos.map((c) => (
-          <div className="person" key={c.email}>
-            <Avatar user={c.user || { name: c.email }} size={44} />
+          <div className="person" key={c.user?.id ?? "other"}>
+            <Avatar user={c.user || { name: "?" }} size={44} />
             <div className="grow person-main">
-              <strong>{c.user?.name || c.email}</strong>
+              <strong>{c.user?.name || "Other messages"}</strong>
               <small>{c.count} {c.count === 1 ? "message" : "messages"}</small>
             </div>
             {c.user && <button className="btn btn-sm btn-danger-ghost" onClick={() => deleteConversation(c)}>Delete all</button>}

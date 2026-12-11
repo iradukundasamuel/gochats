@@ -104,7 +104,7 @@ export default function Settings() {
         </div>
         <div>
           <h3>{user.name}</h3>
-          <p className="muted">{user.email}</p>
+          <p className="muted">{user.email || user.phone}</p>
           <div className="btn-row">
             <button className="btn btn-primary btn-sm" onClick={() => fileRef.current.click()} disabled={photoBusy}>{photoBusy ? "Uploading…" : user.avatar ? "Change photo" : "Add photo"}</button>
             {user.avatar && <button className="btn btn-ghost btn-sm" onClick={removePhoto} disabled={photoBusy}>Remove</button>}
@@ -157,7 +157,7 @@ export default function Settings() {
         <section className="card">
           <h3>Change email</h3>
           <form className="form" onSubmit={saveEmail}>
-            <label>Current email<input value={user.email} readOnly /></label>
+            <label>Current email<input value={user.email || "Not set"} readOnly /></label>
             <label>New email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="new@gmail.com" /></label>
             <Msg note={eNote} />
             <button className="btn btn-primary">Apply</button>
