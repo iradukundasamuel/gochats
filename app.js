@@ -161,19 +161,51 @@ app.post("/api/settings/password", requireAuth, async (req, res) => {
     res.json({ ok: true });
 });
 
+/* ---------- who can see / message whom ---------- */
+async function iFollow(meId, otherId) {
+    const [r] = await db.query("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", [meId, otherId]);
+    return r.length > 0;
+}
+const BETWEEN = "((sender_id = ? AND receiver_m = ?) OR (sender_id = ? AND receiver_m = ?))";
+const between = (req, other) => [other.user_id, req.session.email, req.session.user_id, other.email];
+
+/* ---------- typing events (Server-Sent Events, one server process) ---------- */
+const streams = new Map(); // user_id -> Set of open responses
+app.get("/api/events", requireAuth, (req, res) => {
+    const id = req.session.user_id;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
+    res.write(": connected\n\n");
+    if (!streams.has(id)) streams.set(id, new Set());
+    streams.get(id).add(res);
+    const ping = setInterval(() => res.write(": ping\n\n"), 25000);
+    req.on("close", () => {
+        clearInterval(ping);
+        streams.get(id)?.delete(res);
+        if (!streams.get(id)?.size) streams.delete(id);
+    });
+});
+app.post("/api/chats/:id/typing", requireAuth, async (req, res) => {
+    const target = Number(req.params.id);
+    if (await iFollow(req.session.user_id, target)) {
+        streams.get(target)?.forEach((s) => s.write(`event: typing\ndata: ${JSON.stringify({ from: req.session.user_id })}\n\n`));
+    }
+    res.json({ ok: true });
+});
+
 /* ---------- contacts + chats ---------- */
 app.get("/api/users", requireAuth, async (req, res) => {
     const search = (req.query.search || "").trim();
     const me = req.session;
-    let users;
-    if (search) {
-        const like = `%${search}%`;
-        [users] = await db.query(
-            "SELECT * FROM users WHERE user_id != ? AND (firstname LIKE ? OR lastname LIKE ? OR email LIKE ?) ORDER BY firstname LIMIT 50",
-            [me.user_id, like, like, like]);
-    } else {
-        [users] = await db.query("SELECT * FROM users WHERE user_id != ? ORDER BY firstname LIMIT 100", [me.user_id]);
-    }
+    // only people I follow or already have a conversation with
+    const like = `%${search}%`;
+    const [users] = await db.query(
+        `SELECT * FROM users WHERE user_id != ?
+           AND (user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+             OR user_id IN (SELECT sender_id FROM messages WHERE receiver_m = ?)
+             OR email IN (SELECT receiver_m FROM messages WHERE sender_id = ?))
+           AND CONCAT_WS(' ', firstname, lastname) LIKE ?
+         ORDER BY firstname`,
+        [me.user_id, me.user_id, me.email, me.user_id, like]);
 
     const [recent] = await db.query(
         "SELECT sender_id, receiver_m, message, image_path, created_at FROM messages WHERE sender_id = ? OR receiver_m = ? ORDER BY created_at DESC LIMIT 1000",
@@ -205,20 +237,32 @@ app.get("/api/chats/:id", requireAuth, async (req, res) => {
     const other = await getUser(req.params.id);
     if (!other) return res.status(404).json({ message: "User not found" });
     const [rows] = await db.query(
-        `SELECT mess_id AS id, message, sender_id, created_at, image_path AS image FROM messages
-         WHERE (sender_id = ? AND receiver_m = ?) OR (sender_id = ? AND receiver_m = ?)
-         ORDER BY created_at ASC, mess_id ASC`,
-        [other.user_id, req.session.email, req.session.user_id, other.email]);
-    res.json({ user: publicUser(other), messages: rows });
+        `SELECT m.mess_id AS id, m.message, m.sender_id, m.created_at, m.image_path AS image, m.reply_to,
+                r.message AS reply_text, r.sender_id AS reply_sender, r.image_path AS reply_image
+         FROM (SELECT * FROM messages WHERE ${BETWEEN}) m
+         LEFT JOIN messages r ON r.mess_id = m.reply_to
+         ORDER BY m.created_at ASC, m.mess_id ASC`, between(req, other));
+    const canSend = await iFollow(req.session.user_id, other.user_id);
+    if (!canSend && !rows.length) return res.status(403).json({ message: "Follow this person first." });
+    res.json({ user: publicUser(other), messages: rows, canSend });
 });
 
 app.post("/api/chats/:id", requireAuth, upload.single("image"), async (req, res) => {
     const other = await getUser(req.params.id);
     if (!other) return res.status(404).json({ message: "User not found" });
+    if (!(await iFollow(req.session.user_id, other.user_id))) {
+        removeFile(relPath(req.file));
+        return res.status(403).json({ message: "Follow this person to send a message." });
+    }
     const message = (req.body.message || "").trim();
     if (!message && !req.file) return res.status(400).json({ message: "Write a message or add a photo." });
-    await db.query("INSERT INTO messages(receiver_m, message, sender_id, image_path) VALUES(?,?,?,?)",
-        [other.email, message, req.session.user_id, relPath(req.file)]);
+    let replyTo = Number(req.body.reply_to) || null;
+    if (replyTo) { // a reply must point at a message in this same conversation
+        const [r] = await db.query(`SELECT 1 FROM messages WHERE mess_id = ? AND ${BETWEEN}`, [replyTo, ...between(req, other)]);
+        if (!r.length) replyTo = null;
+    }
+    await db.query("INSERT INTO messages(receiver_m, message, sender_id, image_path, reply_to) VALUES(?,?,?,?,?)",
+        [other.email, message, req.session.user_id, relPath(req.file), replyTo]);
     res.json({ ok: true });
 });
 
@@ -246,7 +290,8 @@ app.get("/api/statuses", requireAuth, async (req, res) => {
         `SELECT s.status_id AS id, s.user_id, s.type, s.content_path AS image, s.caption, s.bg, s.created_at,
             (SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.status_id) AS views,
             EXISTS(SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = ?) AS viewed
-         FROM statuses s WHERE ${ACTIVE} ORDER BY s.created_at ASC`, [meId]);
+         FROM statuses s WHERE ${ACTIVE} AND (s.user_id = ? OR s.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+         ORDER BY s.created_at ASC`, [meId, meId, meId]);
 
     const ids = [...new Set(rows.map((r) => r.user_id))];
     const users = new Map();
@@ -338,10 +383,8 @@ app.get("/api/posts", requireAuth, async (req, res) => {
     const meId = req.session.user_id;
     const params = [meId];
     let where = "p.created_at > (NOW() - INTERVAL 24 HOUR)";
-    if (req.query.scope === "following") {
-        where += " AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))";
-        params.push(meId, meId);
-    }
+    where += " AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))";
+    params.push(meId, meId);
     const [rows] = await db.query(
         `SELECT p.post_id AS id, p.user_id, p.content, p.image_path AS image, p.created_at,
             (SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.post_id) AS likes,
@@ -437,17 +480,22 @@ app.get("/api/people", requireAuth, async (req, res) => {
 
     const [mineRows] = await db.query("SELECT following_id AS id FROM follows WHERE follower_id = ?", [meId]);
     const [followerRows] = await db.query("SELECT follower_id AS id FROM follows WHERE following_id = ?", [meId]);
-    const iFollow = new Set(mineRows.map((r) => r.id));
+    const following = new Set(mineRows.map((r) => r.id));
     const followsMe = new Set(followerRows.map((r) => r.id));
 
-    let users;
-    if (search) {
-        const like = `%${search}%`;
-        [users] = await db.query(
-            "SELECT * FROM users WHERE user_id != ? AND (firstname LIKE ? OR lastname LIKE ? OR email LIKE ?) ORDER BY firstname LIMIT 200",
-            [meId, like, like, like]);
+    let users = [];
+    const like = `%${search}%`;
+    if (tab === "discover") {
+        if (search.length >= 2) { // by name, or the exact email address
+            [users] = await db.query(
+                "SELECT * FROM users WHERE user_id != ? AND (CONCAT_WS(' ', firstname, lastname) LIKE ? OR email = ?) ORDER BY firstname LIMIT 20",
+                [meId, like, search]);
+        }
     } else {
-        [users] = await db.query("SELECT * FROM users WHERE user_id != ? ORDER BY firstname LIMIT 200", [meId]);
+        const ids = [...(tab === "followers" ? followsMe : following)];
+        if (ids.length) {
+            [users] = await db.query("SELECT * FROM users WHERE user_id IN (?) AND CONCAT_WS(' ', firstname, lastname) LIKE ?", [ids, like]);
+        }
     }
 
     const counts = new Map();
@@ -458,13 +506,11 @@ app.get("/api/people", requireAuth, async (req, res) => {
     }
 
     let list = users.map((u) => ({
-        ...publicUser(u), iFollow: iFollow.has(u.user_id), followsMe: followsMe.has(u.user_id), followers: counts.get(u.user_id) || 0
+        ...publicUser(u), email: undefined, iFollow: following.has(u.user_id), followsMe: followsMe.has(u.user_id), followers: counts.get(u.user_id) || 0
     }));
-    if (tab === "followers") list = list.filter((u) => u.followsMe);
-    if (tab === "following") list = list.filter((u) => u.iFollow);
     list.sort((a, b) => (Number(b.followsMe && !b.iFollow) - Number(a.followsMe && !a.iFollow)) || a.name.localeCompare(b.name));
 
-    res.json({ people: list, stats: { followers: followsMe.size, following: iFollow.size } });
+    res.json({ people: list, stats: { followers: followsMe.size, following: following.size } });
 });
 
 app.post("/api/follow/:id", requireAuth, async (req, res) => {

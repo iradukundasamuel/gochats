@@ -177,7 +177,7 @@ function NewPost({ onPosted }) {
 }
 
 export default function Feed() {
-  const [scope, setScope] = useState("all");
+  const scope = "following";
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -196,15 +196,11 @@ export default function Feed() {
     <div className="page feed-page">
       <div className="pane-head"><h2>Posts</h2></div>
       <NewPost onPosted={load} />
-      <div className="segmented">
-        <button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>Everyone</button>
-        <button className={scope === "following" ? "on" : ""} onClick={() => setScope("following")}>Following</button>
-      </div>
       {loading && <p className="muted pad">Loading…</p>}
       {!loading && posts.length === 0 && (
         <div className="empty small">
           <div className="empty-icon"><Icon name="feed" size={30} /></div>
-          <p>{scope === "following" ? "No posts from people you follow in the last 24 hours." : "No posts in the last 24 hours. Share the first one!"}</p>
+          <p>No posts from you or people you follow in the last 24 hours.</p>
         </div>
       )}
       <div className="post-list">

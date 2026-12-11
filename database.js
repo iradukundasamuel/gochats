@@ -30,6 +30,8 @@ async function ensureSchema() {
         await addColumn("users", "avatar_path", "VARCHAR(255) NULL");
         await addColumn("users", "about", "VARCHAR(140) NULL");
 
+        await addColumn("messages", "reply_to", "INT NULL");
+
         await pool.query(`CREATE TABLE IF NOT EXISTS statuses (
             status_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
             user_id INT NOT NULL,

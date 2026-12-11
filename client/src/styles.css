@@ -389,3 +389,7 @@ th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted)
 }
 @media (min-width: 821px) { .rail-me { margin-top: 4px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 0.01ms !important; } }
+
+.quote { display: grid; min-width: 0; padding: 4px 8px; margin-bottom: 5px; border-left: 3px solid currentColor; font-size: .8rem; opacity: .8; }
+.reply-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px 0; background: var(--surface); }
+@media (hover: hover) { .received .msg-menu { left: auto; right: -34px; } .received .menu-pop { left: 0; right: auto; } }

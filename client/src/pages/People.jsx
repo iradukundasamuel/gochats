@@ -40,7 +40,7 @@ export default function People() {
   }, [load, search]);
 
   const tabs = [["discover", "Discover"], ["followers", `Followers (${data.stats.followers})`], ["following", `Following (${data.stats.following})`]];
-  const empty = { discover: "No one found.", followers: "No followers yet.", following: "You are not following anyone yet." };
+  const empty = { discover: search.trim().length < 2 ? "Type a name or a full email address to find someone." : "No one found.", followers: "No followers yet.", following: "You are not following anyone yet." };
 
   return (
     <div className="page people-page">
@@ -67,7 +67,7 @@ export default function People() {
                 {p.about || `${p.followers} ${p.followers === 1 ? "follower" : "followers"}`}
               </small>
             </div>
-            <Link to={`/app/chats/${p.id}`} className="icon-btn" aria-label={`Message ${p.firstname}`} title="Message"><Icon name="chat" size={19} /></Link>
+            {p.iFollow && <Link to={`/app/chats/${p.id}`} className="icon-btn" aria-label={`Message ${p.firstname}`} title="Message"><Icon name="chat" size={19} /></Link>}
             <FollowButton person={p} onChange={load} />
           </div>
         ))}

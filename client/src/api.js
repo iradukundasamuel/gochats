@@ -30,6 +30,7 @@ export const api = {
   users: (search = "") => request("/users?search=" + encodeURIComponent(search)),
   chat: (id) => request(`/chats/${id}`),
   send: (id, form) => request(`/chats/${id}`, { method: "POST", form }),
+  typing: (id) => request(`/chats/${id}/typing`, { method: "POST" }),
   editMessage: (id, message) => request(`/messages/${id}`, { method: "PUT", body: { message } }),
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
 

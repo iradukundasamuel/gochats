@@ -27,11 +27,11 @@ function ContactList({ activeId }) {
       </div>
       <div className="search">
         <Icon name="search" size={18} />
-        <input placeholder="Search name or email" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input placeholder="Search your chats" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       <div className="list-scroll">
         {loading && <p className="muted pad">Loading…</p>}
-        {!loading && users.length === 0 && <p className="muted pad">No one found. Try another name.</p>}
+        {!loading && users.length === 0 && <p className="muted pad">No chats yet. <Link to="/app/people">Search for people</Link> to follow.</p>}
         {users.map((u) => (
           <Link key={u.id} to={`/app/chats/${u.id}`} className={`contact ${String(u.id) === activeId ? "active" : ""}`}>
             <Avatar user={u} size={48} />
@@ -51,7 +51,7 @@ function ContactList({ activeId }) {
   );
 }
 
-function Bubble({ m, mine, onChanged }) {
+function Bubble({ m, mine, onChanged, onReply, meId, otherName }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(m.message);
   const [menu, setMenu] = useState(false);
@@ -70,6 +70,12 @@ function Bubble({ m, mine, onChanged }) {
   return (
     <div className={`msg ${mine ? "sent" : "received"}`}>
       <div className="bubble">
+        {m.reply_to && (
+          <div className="quote">
+            <strong>{m.reply_sender == null ? "" : m.reply_sender === meId ? "You" : otherName}</strong>
+            <span className="truncate">{m.reply_sender == null ? "Message deleted" : m.reply_text || (m.reply_image ? "📷 Photo" : "")}</span>
+          </div>
+        )}
         {m.image && <a href={fileUrl(m.image)} target="_blank" rel="noreferrer"><img className="bubble-img" src={fileUrl(m.image)} alt="Shared" loading="lazy" /></a>}
         {editing ? (
           <div className="edit-box">
@@ -83,13 +89,14 @@ function Bubble({ m, mine, onChanged }) {
           m.message && <p>{m.message}</p>
         )}
         <span className="time">{fmtTime(m.created_at)}</span>
-        {mine && !editing && (
+        {!editing && (
           <div className="msg-menu">
             <button className="menu-dot" onClick={() => setMenu(!menu)} aria-label="Message options">⋯</button>
             {menu && (
               <div className="menu-pop" onMouseLeave={() => setMenu(false)}>
-                {m.message && <button onClick={() => { setMenu(false); setEditing(true); }}><Icon name="edit" size={15} /> Edit</button>}
-                <button className="danger" onClick={() => { setMenu(false); remove(); }}><Icon name="trash" size={15} /> Delete</button>
+                {onReply && <button onClick={() => { setMenu(false); onReply(m); }}>↩ Reply</button>}
+                {mine && m.message && <button onClick={() => { setMenu(false); setEditing(true); }}><Icon name="edit" size={15} /> Edit</button>}
+                {mine && <button className="danger" onClick={() => { setMenu(false); remove(); }}><Icon name="trash" size={15} /> Delete</button>}
               </div>
             )}
           </div>
@@ -109,13 +116,17 @@ function ChatPane({ userId }) {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [canSend, setCanSend] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);
+  const [typing, setTyping] = useState(false);
+  const lastTyping = useRef(0);
   const boxRef = useRef();
   const fileRef = useRef();
   const stick = useRef(true);
   const lastCount = useRef(0);
 
   const load = useCallback(() => {
-    api.chat(userId).then((d) => { setOther(d.user); setMessages(d.messages); }).catch((e) => setError(e.message));
+    api.chat(userId).then((d) => { setOther(d.user); setMessages(d.messages); setCanSend(d.canSend); }).catch((e) => setError(e.message));
   }, [userId]);
 
   useEffect(() => {
@@ -126,6 +137,26 @@ function ChatPane({ userId }) {
     return () => clearInterval(t);
     // eslint-disable-next-line
   }, [userId]);
+
+  useEffect(() => {
+    const events = new EventSource("/api/events");
+    let timer;
+    events.addEventListener("typing", (e) => {
+      if (String(JSON.parse(e.data).from) !== String(userId)) return;
+      setTyping(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setTyping(false), 3500);
+    });
+    return () => { clearTimeout(timer); events.close(); };
+  }, [userId]);
+
+  function onType(e) {
+    setText(e.target.value);
+    if (e.target.value && Date.now() - lastTyping.current > 2000) {
+      lastTyping.current = Date.now();
+      api.typing(userId).catch(() => {});
+    }
+  }
 
   useEffect(() => {
     const el = boxRef.current;
@@ -162,8 +193,10 @@ function ChatPane({ userId }) {
       const fd = new FormData();
       fd.append("message", text);
       if (image) fd.append("image", image);
+      if (replyTo) fd.append("reply_to", replyTo.id);
       await api.send(userId, fd);
       setText("");
+      setReplyTo(null);
       clearImage();
       stick.current = true;
       load();
@@ -189,7 +222,7 @@ function ChatPane({ userId }) {
             <Avatar user={other} size={42} />
             <div className="chat-who">
               <strong>{other.name}</strong>
-              <small className="truncate">{other.about || other.email}</small>
+              <small className="truncate" aria-live="polite">{typing ? "typing…" : other.about || other.email}</small>
             </div>
           </>
         ) : <div className="muted">Loading…</div>}
@@ -209,7 +242,7 @@ function ChatPane({ userId }) {
           return (
             <div key={m.id}>
               {showDay && <div className="day-sep"><span>{day}</span></div>}
-              <Bubble m={m} mine={m.sender_id === me.id} onChanged={load} />
+              <Bubble m={m} mine={m.sender_id === me.id} onChanged={load} meId={me.id} otherName={other?.firstname} onReply={canSend ? setReplyTo : null} />
             </div>
           );
         })}
@@ -222,12 +255,20 @@ function ChatPane({ userId }) {
           <button type="button" onClick={clearImage} aria-label="Remove photo"><Icon name="x" size={16} /></button>
         </div>
       )}
-      <form className="composer" onSubmit={send}>
+      {replyTo && (
+        <div className="reply-bar">
+          <div className="quote"><strong>Replying to {replyTo.sender_id === me.id ? "yourself" : other?.firstname}</strong>
+            <span className="truncate">{replyTo.message || "📷 Photo"}</span></div>
+          <button type="button" className="icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><Icon name="x" size={16} /></button>
+        </div>
+      )}
+      {other && !canSend && <p className="muted pad">Follow {other.firstname} on the <Link to="/app/people">People</Link> page to reply.</p>}
+      {canSend && <form className="composer" onSubmit={send}>
         <button type="button" className="icon-btn" onClick={() => fileRef.current.click()} aria-label="Attach photo"><Icon name="image" /></button>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={pick} />
-        <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} placeholder="Type a message" />
+        <textarea rows={1} value={text} onChange={onType} onKeyDown={onKey} placeholder="Type a message" />
         <button className="send-btn" disabled={sending || (!text.trim() && !image)} aria-label="Send"><Icon name="send" size={20} /></button>
-      </form>
+      </form>}
     </section>
   );
 }
