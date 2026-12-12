@@ -47,6 +47,13 @@ async function ensureSchema() {
 
         await addColumn("messages", "receiver_id", "INT NULL");
         await addColumn("messages", "reply_to", "INT NULL");
+        await addColumn("messages", "read_at", "DATETIME NULL");
+        await addIndex("messages", "idx_messages_unread", "CREATE INDEX idx_messages_unread ON messages (receiver_id, read_at, sender_id)");
+        await pool.query(`CREATE TABLE IF NOT EXISTS post_views (
+            post_id INT NOT NULL, user_id INT NOT NULL,
+            viewed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (post_id, user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
         await addIndex("messages", "idx_messages_receiver_id", "CREATE INDEX idx_messages_receiver_id ON messages (receiver_id)");
         try {
             await pool.query("UPDATE messages m JOIN users u ON u.email = m.receiver_m SET m.receiver_id = u.user_id WHERE m.receiver_id IS NULL");

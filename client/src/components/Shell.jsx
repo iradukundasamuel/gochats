@@ -7,7 +7,8 @@ import { fmtDateTime } from "../utils";
 import Avatar from "./Avatar";
 import Icon from "./Icon";
 import ThemeToggle from "./ThemeToggle";
-import { StreamProvider } from "../stream";
+import { StreamProvider, useStream } from "../stream";
+import CountBadge from "./CountBadge";
 
 function Banners() {
   const [quota, setQuota] = useState(null);
@@ -51,11 +52,23 @@ function Banners() {
   );
 }
 
-export default function Shell() {
+function ShellContent() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { installed } = useInstall();
+  const { subscribe } = useStream();
+  const [counts, setCounts] = useState({});
+  useEffect(() => {
+    let active = true;
+    const load = () => api.counts().then(d => { if (active) setCounts(d); }).catch(() => {});
+    load();
+    const t = setInterval(load, 15000);
+    const off = subscribe(ev => { if (ev.type !== "typing") load(); });
+    window.addEventListener("gc-counts", load);
+    window.addEventListener("focus", load);
+    return () => { active = false; clearInterval(t); off(); window.removeEventListener("gc-counts", load); window.removeEventListener("focus", load); };
+  }, [subscribe]);
   const inChat = /^\/app\/chats\/\d+/.test(pathname);
 
   const links = [
@@ -68,14 +81,13 @@ export default function Shell() {
   ];
 
   return (
-    <StreamProvider>
     <div className={`shell ${inChat ? "in-chat" : ""}`}>
       <nav className="rail" aria-label="Main">
         <img src="/logo.png" alt="GoChat" className="rail-logo" />
         <div className="rail-links">
           {links.map((l) => (
             <NavLink key={l.to} to={l.to} className={({ isActive }) => `rail-link ${isActive ? "active" : ""}`}>
-              <Icon name={l.icon} />
+              <span className="nav-icon"><Icon name={l.icon} /><CountBadge count={counts[l.to === "/app/feed" ? "posts" : l.to.split("/").pop()]} label={l.label === "Chats" ? "unread messages" : `unseen ${l.label.toLowerCase()}`} /></span>
               <span>{l.label}</span>
             </NavLink>
           ))}
@@ -96,6 +108,7 @@ export default function Shell() {
         <div className="outlet"><Outlet /></div>
       </main>
     </div>
-    </StreamProvider>
   );
 }
+
+export default function Shell() { return <StreamProvider><ShellContent /></StreamProvider>; }

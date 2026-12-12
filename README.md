@@ -28,3 +28,11 @@ For local MySQL use the commented lines in `.env.example` instead.
 
 ## Develop
 Run `npm run dev` (API on :5000) and `npm run client` (React on :5173, proxies /api and /uploads).
+
+## Count badges and sitemap
+
+Unread messages and unseen posts/statuses show numeric badges, including counts below nine. Counts above nine show `9+`; zero counts are hidden. Messages are marked read only when visible in the open conversation. Posts are marked seen when they enter the screen; statuses use the existing viewed-status tracking. Counts persist per account on the server. Opening the app runs the existing schema setup, which adds message read tracking and the post_views table without deleting existing content.
+
+The sitemap is available publicly at https://gochati.onrender.com/sitemap.xml. It includes only the public homepage and installation page, never private chats or account pages. If the website moves, set `SITE_URL` to its new public origin. A static copy is also included in `client/public/sitemap.xml`. After deploying this ZIP to your existing Render service, submit `sitemap.xml` in your verified Google Search Console property for https://gochati.onrender.com/. This ZIP does not verify ownership or submit the sitemap to Google for you.
+
+Run the focused checks with `node --test tests/*.test.js client/src/badge.test.js`.

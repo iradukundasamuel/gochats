@@ -6,6 +6,8 @@ import { useStream } from "../stream";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import ImageViewer from "../components/ImageViewer";
+import CountBadge from "../components/CountBadge";
+import { badgeText } from "../badge";
 import { fmtDay, fmtList, fmtTime } from "../utils";
 
 /* ---------- left side: people I follow, my chats, or search results ---------- */
@@ -33,7 +35,7 @@ function ContactList({ activeId }) {
   }, [load]);
 
   useEffect(() => subscribe((ev) => {
-    if (ev.type === "message") load();
+    if (ev.type === "message" || ev.type === "counts") load();
     if (ev.type === "typing") {
       setTyping((t) => ({ ...t, [ev.from]: Date.now() }));
       setTimeout(() => setTyping((t) => {
@@ -80,6 +82,7 @@ function ContactList({ activeId }) {
                   : <span className="faint">{u.about || "Say hi 👋"}</span>}
               </p>
             </div>
+            <CountBadge count={u.unread} label="unread messages" />
           </Link>
         ))}
       </div>
@@ -106,7 +109,7 @@ function Bubble({ m, mine, otherName, flash, onReply, onJump, onOpenImage, onCha
   }
 
   return (
-    <div className={`msg ${mine ? "sent" : "received"} ${flash ? "flash" : ""}`} id={`msg-${m.id}`}>
+    <div className={`msg ${mine ? "sent" : "received"} ${flash ? "flash" : ""}`} id={`msg-${m.id}`} data-message-id={m.id}>
       <div className="bubble">
         {m.reply && (
           <button type="button" className="quote" onClick={() => !m.reply.deleted && onJump(m.reply.id)} disabled={m.reply.deleted}>
@@ -170,6 +173,7 @@ function ChatPane({ userId }) {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(false);
+  const [below, setBelow] = useState(0);
   const [viewer, setViewer] = useState(null);
   const [flash, setFlash] = useState(null);
   const boxRef = useRef();
@@ -208,6 +212,36 @@ function ChatPane({ userId }) {
     const el = boxRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, typing]);
+
+  useEffect(() => {
+    const root = boxRef.current;
+    if (!root) return;
+    const unread = messages.filter(m => m.sender_id !== me.id && !m.read_at);
+    const updateBelow = () => setBelow(unread.filter(m => {
+      const el = document.getElementById(`msg-${m.id}`);
+      return el && el.getBoundingClientRect().top >= root.getBoundingClientRect().bottom;
+    }).length);
+    const pending = new Set();
+    let timer;
+    const observer = new IntersectionObserver(entries => {
+      if (document.visibilityState !== "visible") return;
+      entries.filter(e => e.isIntersecting).forEach(e => { pending.add(Number(e.target.dataset.messageId)); observer.unobserve(e.target); });
+      clearTimeout(timer);
+      if (pending.size) timer = setTimeout(async () => {
+        const ids = [...pending]; pending.clear();
+        try {
+          await api.readMessages(userId, ids);
+          setMessages(cur => cur.map(m => ids.includes(m.id) ? { ...m, read_at: new Date().toISOString() } : m));
+          window.dispatchEvent(new Event("gc-counts"));
+        } catch { load(); }
+      }, 150);
+    }, { root, threshold: 0 });
+    const observe = () => unread.forEach(m => { const el = document.getElementById(`msg-${m.id}`); if (el) observer.observe(el); });
+    observe(); updateBelow();
+    root.addEventListener("scroll", updateBelow);
+    document.addEventListener("visibilitychange", observe);
+    return () => { observer.disconnect(); clearTimeout(timer); root.removeEventListener("scroll", updateBelow); document.removeEventListener("visibilitychange", observe); };
+  }, [messages, me.id, userId, load]);
 
   function onScroll() {
     const el = boxRef.current;
@@ -343,6 +377,7 @@ function ChatPane({ userId }) {
         )}
       </div>
 
+      {below > 0 && <button className="unread-jump" aria-label={`${below} new messages, jump to latest`} onClick={() => { stick.current = true; boxRef.current.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" }); }}><span className="down-arrow"><Icon name="up" size={18} /></span> {badgeText(below)} new messages</button>}
       {error && <div className="alert chat-alert">{error}</div>}
       {replyTo && (
         <div className="reply-bar">

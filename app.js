@@ -7,6 +7,8 @@ const session = require("express-session");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const db = require("./database");
+const notifications = require("./notification-counts");
+const { sitemapXml } = require("./sitemap");
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -233,6 +235,28 @@ app.post("/api/chats/:id/typing", requireAuth, (req, res) => {
     res.json({ ok: true });
 });
 
+/* ---------- notification counts (private, per account) ---------- */
+app.get("/api/counts", requireAuth, async (req, res) => {
+    res.json(await notifications.counts(db, req.session.user_id));
+});
+app.post("/api/chats/:id/read", requireAuth, async (req, res) => {
+    const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number))]
+        .filter(n => Number.isSafeInteger(n) && n > 0).slice(0, 500);
+    if (ids.length) {
+        await db.query("UPDATE messages SET read_at = UTC_TIMESTAMP() WHERE mess_id IN (?) AND sender_id = ? AND receiver_id = ? AND read_at IS NULL",
+            [ids, req.params.id, req.session.user_id]);
+        pushEvent(req.session.user_id, { type: "counts" });
+    }
+    res.json({ ok: true });
+});
+app.post("/api/posts/:id/view", requireAuth, async (req, res) => {
+    await db.query(`INSERT IGNORE INTO post_views(post_id, user_id)
+        SELECT post_id, ? FROM posts WHERE post_id = ? AND user_id != ? AND created_at > (NOW() - INTERVAL 24 HOUR)`,
+        [req.session.user_id, req.params.id, req.session.user_id]);
+    pushEvent(req.session.user_id, { type: "counts" });
+    res.json({ ok: true });
+});
+
 /* ---------- contacts + chats ---------- */
 function searchClause(search) {
     const like = `%${search}%`;
@@ -276,7 +300,8 @@ app.get("/api/users", requireAuth, async (req, res) => {
             last.set(otherId, { text: m.message || (m.image_path ? "📷 Photo" : ""), at: m.created_at, mine: m.sender_id === meId });
         }
     }
-    const list = users.map((u) => ({ ...publicUser(u), last: last.get(u.user_id) || null }));
+    const unread = await notifications.unreadBySender(db, meId);
+    const list = users.map((u) => ({ ...publicUser(u), unread: unread.get(Number(u.user_id)) || 0, last: last.get(u.user_id) || null }));
     list.sort((a, b) => {
         if (a.last && b.last) return new Date(b.last.at) - new Date(a.last.at);
         if (a.last) return -1;
@@ -292,7 +317,7 @@ app.get("/api/chats/:id", requireAuth, async (req, res) => {
     if (!other || !other.verified) return res.status(404).json({ message: "User not found" });
     const me = await getUser(meId);
     const [rows] = await db.query(
-        `SELECT m.mess_id AS id, m.message, m.sender_id, m.created_at, m.image_path AS image, m.reply_to,
+        `SELECT m.mess_id AS id, m.message, m.sender_id, m.created_at, m.read_at, m.image_path AS image, m.reply_to,
                 r.mess_id AS r_id, r.sender_id AS r_sender, r.message AS r_message, r.image_path AS r_image
          FROM messages m LEFT JOIN messages r ON r.mess_id = m.reply_to
          WHERE (m.sender_id = ? AND (m.receiver_id = ? OR m.receiver_m = ?))
@@ -302,7 +327,7 @@ app.get("/api/chats/:id", requireAuth, async (req, res) => {
     res.json({
         user: publicUser(other),
         messages: rows.map((r) => ({
-            id: r.id, message: r.message, sender_id: r.sender_id, created_at: r.created_at, image: r.image,
+            id: r.id, message: r.message, sender_id: r.sender_id, created_at: r.created_at, read_at: r.read_at, image: r.image,
             reply: r.reply_to
                 ? (r.r_id ? { id: r.r_id, mine: r.r_sender === meId, message: r.r_message, image: r.r_image } : { deleted: true })
                 : null
@@ -399,6 +424,7 @@ app.post("/api/statuses/:id/view", requireAuth, async (req, res) => {
     const [rows] = await db.query("SELECT user_id FROM statuses WHERE status_id = ?", [req.params.id]);
     if (rows.length && rows[0].user_id !== req.session.user_id) {
         await db.query("INSERT IGNORE INTO status_views(status_id, viewer_id) VALUES(?,?)", [req.params.id, req.session.user_id]);
+        pushEvent(req.session.user_id, { type: "counts" });
     }
     res.json({ ok: true });
 });
@@ -712,6 +738,12 @@ app.get("/api/admin/tables", requireAuth, async (req, res) => {
     const [follows] = await db.query("SELECT * FROM follows ORDER BY created_at DESC LIMIT 500");
     const [warnings] = await db.query("SELECT * FROM message_warnings");
     res.json({ users, messages, statuses, posts, follows, warnings });
+});
+
+/* ---------- public sitemap: never include private /app pages ---------- */
+app.get("/sitemap.xml", (req, res) => {
+    try { res.type("application/xml").send(sitemapXml(process.env.SITE_URL || "https://gochati.onrender.com")); }
+    catch { res.status(503).type("text/plain").send("Set SITE_URL to your public HTTPS website address to enable the sitemap."); }
 });
 
 /* ---------- React app ---------- */

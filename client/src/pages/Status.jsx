@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fileUrl } from "../api";
 import { useAuth } from "../context";
+import CountBadge from "../components/CountBadge";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import { STATUS_BACKGROUNDS, fmtAgo } from "../utils";
@@ -262,6 +263,7 @@ export default function Status() {
         <strong>{g.user.name}</strong>
         <small>{g.items.length > 1 ? `${g.items.length} updates · ` : ""}{fmtAgo(g.latest)}</small>
       </div>
+      <CountBadge count={g.items.filter(x => !x.viewed).length} label="unseen statuses" className="status-count" />
     </button>
   );
 
