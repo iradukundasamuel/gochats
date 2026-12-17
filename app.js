@@ -8,6 +8,7 @@ const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const db = require("./database");
 const captcha = require("./captcha");
+const seo = require("./seo");
 
 const app = express();
 app.set("trust proxy", 1); // behind Render's proxy: req.ip is the visitor's address
@@ -47,7 +48,8 @@ app.use(session({
     saveUninitialized: false,
     cookie: { httpOnly: true, sameSite: "lax", maxAge: 1000 * 60 * 60 * 24 * 14 }
 }));
-app.use("/uploads", express.static(uploadDir));
+// Keep people's photos out of search results.
+app.use("/uploads", express.static(uploadDir, { setHeaders: (res) => res.setHeader("X-Robots-Tag", "noindex") }));
 
 const requireAuth = (req, res, next) =>
     req.session.user_id ? next() : res.status(401).json({ message: "Please log in" });
@@ -839,14 +841,18 @@ app.get("/api/admin/tables", requireAuth, async (req, res) => {
 
 /* ---------- React app ---------- */
 const dist = path.join(__dirname, "client", "dist");
+seo.files(app);
 if (fs.existsSync(dist)) {
     app.use(express.static(dist, {
+        index: false, // pages are sent by seo.pages so each gets its own title
         setHeaders: (res, file) => {
+            // Built files have a hash in their name, so browsers can keep them.
+            if (path.dirname(file) === path.join(dist, "assets")) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
             if (file.endsWith("sw.js")) res.setHeader("Cache-Control", "no-cache");
             if (file.endsWith(".webmanifest")) res.setHeader("Content-Type", "application/manifest+json");
         }
     }));
-    app.get(/^\/(?!api|uploads).*/, (req, res) => res.sendFile(path.join(dist, "index.html")));
+    seo.pages(app, dist);
 }
 
 /* ---------- errors ---------- */
