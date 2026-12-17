@@ -27,5 +27,16 @@
   },
   "engines": {
     "node": ">=18"
-  }
+  },
+  "directories": {
+    "test": "tests"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iradukundasamuel/gochats.git"
+  },
+  "bugs": {
+    "url": "https://github.com/iradukundasamuel/gochats/issues"
+  },
+  "homepage": "https://github.com/iradukundasamuel/gochats#readme"
 }
