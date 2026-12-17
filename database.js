@@ -21,12 +21,27 @@ pool.pool.on("connection", (conn) => conn.query("SET time_zone = '+00:00'"));
 
 async function addColumn(table, column, definition) {
     const [rows] = await pool.query(`SHOW COLUMNS FROM ${table} LIKE ?`, [column]);
-    if (rows.length === 0) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    if (rows.length === 0) {
+        try {
+            await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+            return true; // the column was just added
+        } catch (e) {
+            if (e.code === "ER_DUP_FIELDNAME") return false; // another instance just added it
+            throw e;
+        }
+    }
+    return false;
 }
 
 async function addIndex(table, name, createSql) {
     const [rows] = await pool.query(`SHOW INDEX FROM ${table} WHERE Key_name = ?`, [name]);
-    if (rows.length === 0) await pool.query(createSql);
+    if (rows.length === 0) {
+        try {
+            await pool.query(createSql);
+        } catch (e) {
+            if (e.code !== "ER_DUP_KEYNAME") throw e; // another instance just created it
+        }
+    }
 }
 
 // Phone-only accounts have no email, so the email column must allow NULL.
@@ -47,12 +62,16 @@ async function ensureSchema() {
 
         await addColumn("messages", "receiver_id", "INT NULL");
         await addColumn("messages", "reply_to", "INT NULL");
-        await addColumn("messages", "read_at", "DATETIME NULL");
-        await addIndex("messages", "idx_messages_unread", "CREATE INDEX idx_messages_unread ON messages (receiver_id, read_at, sender_id)");
-        await pool.query(`CREATE TABLE IF NOT EXISTS post_views (
-            post_id INT NOT NULL, user_id INT NOT NULL,
-            viewed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (post_id, user_id)
+
+        // read_at = when the receiver opened the message (NULL = unread). Old messages count as read.
+        if (await addColumn("messages", "read_at", "DATETIME NULL")) {
+            await pool.query("UPDATE messages SET read_at = created_at");
+        }
+        await addIndex("messages", "idx_messages_unread", "CREATE INDEX idx_messages_unread ON messages (receiver_id, read_at)");
+        // user_seen: the last time each person opened the Posts page (to count new posts)
+        await pool.query(`CREATE TABLE IF NOT EXISTS user_seen (
+            user_id INT NOT NULL PRIMARY KEY,
+            posts_seen_at DATETIME NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
         await addIndex("messages", "idx_messages_receiver_id", "CREATE INDEX idx_messages_receiver_id ON messages (receiver_id)");
         try {

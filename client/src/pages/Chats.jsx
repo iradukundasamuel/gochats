@@ -6,8 +6,7 @@ import { useStream } from "../stream";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import ImageViewer from "../components/ImageViewer";
-import CountBadge from "../components/CountBadge";
-import { badgeText } from "../badge";
+import { Badge } from "../badges";
 import { fmtDay, fmtList, fmtTime } from "../utils";
 
 /* ---------- left side: people I follow, my chats, or search results ---------- */
@@ -31,11 +30,13 @@ function ContactList({ activeId }) {
 
   useEffect(() => {
     const poll = setInterval(load, 20000);
-    return () => clearInterval(poll);
+    // a chat was opened and read: refresh the unread numbers
+    window.addEventListener("gc-badges", load);
+    return () => { clearInterval(poll); window.removeEventListener("gc-badges", load); };
   }, [load]);
 
   useEffect(() => subscribe((ev) => {
-    if (ev.type === "message" || ev.type === "counts") load();
+    if (ev.type === "message") load();
     if (ev.type === "typing") {
       setTyping((t) => ({ ...t, [ev.from]: Date.now() }));
       setTimeout(() => setTyping((t) => {
@@ -69,20 +70,22 @@ function ContactList({ activeId }) {
           )
         )}
         {users.map((u) => (
-          <Link key={u.id} to={`/app/chats/${u.id}`} className={`contact ${String(u.id) === activeId ? "active" : ""}`}>
+          <Link key={u.id} to={`/app/chats/${u.id}`} className={`contact ${String(u.id) === activeId ? "active" : ""} ${u.unread && String(u.id) !== activeId ? "unread" : ""}`}>
             <Avatar user={u} size={48} />
             <div className="contact-main">
               <div className="contact-top">
                 <strong>{u.name}</strong>
                 {u.last && <small>{fmtList(u.last.at)}</small>}
               </div>
-              <p className="truncate">
-                {typing[u.id] ? <span className="typing-text">typing…</span>
-                  : u.last ? <>{u.last.mine && <span className="you">You: </span>}{u.last.text}</>
-                  : <span className="faint">{u.about || "Say hi 👋"}</span>}
-              </p>
+              <div className="contact-bottom">
+                <p className="truncate">
+                  {typing[u.id] ? <span className="typing-text">typing…</span>
+                    : u.last ? <>{u.last.mine && <span className="you">You: </span>}{u.last.text}</>
+                    : <span className="faint">{u.about || "Say hi 👋"}</span>}
+                </p>
+                {String(u.id) !== activeId && <Badge count={u.unread} className="inline" />}
+              </div>
             </div>
-            <CountBadge count={u.unread} label="unread messages" />
           </Link>
         ))}
       </div>
@@ -91,7 +94,7 @@ function ContactList({ activeId }) {
 }
 
 /* ---------- one message ---------- */
-function Bubble({ m, mine, otherName, flash, onReply, onJump, onOpenImage, onChanged }) {
+function Bubble({ m, mine, otherName, flash, onReply, onJump, onOpenImage, onImageLoad, onChanged }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(m.message);
   const [menu, setMenu] = useState(false);
@@ -109,7 +112,7 @@ function Bubble({ m, mine, otherName, flash, onReply, onJump, onOpenImage, onCha
   }
 
   return (
-    <div className={`msg ${mine ? "sent" : "received"} ${flash ? "flash" : ""}`} id={`msg-${m.id}`} data-message-id={m.id}>
+    <div className={`msg ${mine ? "sent" : "received"} ${flash ? "flash" : ""}`} id={`msg-${m.id}`}>
       <div className="bubble">
         {m.reply && (
           <button type="button" className="quote" onClick={() => !m.reply.deleted && onJump(m.reply.id)} disabled={m.reply.deleted}>
@@ -123,7 +126,7 @@ function Bubble({ m, mine, otherName, flash, onReply, onJump, onOpenImage, onCha
         )}
         {m.image && (
           <button type="button" className="img-btn" onClick={() => onOpenImage(m)} aria-label="Open image">
-            <img className="bubble-img" src={fileUrl(m.image)} alt="Shared" loading="lazy" />
+            <img className="bubble-img" src={fileUrl(m.image)} alt="Shared" onLoad={onImageLoad} />
           </button>
         )}
         {editing ? (
@@ -173,7 +176,6 @@ function ChatPane({ userId }) {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(false);
-  const [below, setBelow] = useState(0);
   const [viewer, setViewer] = useState(null);
   const [flash, setFlash] = useState(null);
   const boxRef = useRef();
@@ -184,7 +186,7 @@ function ChatPane({ userId }) {
   const typingTimer = useRef();
 
   const load = useCallback(() => {
-    api.chat(userId).then((d) => { setOther(d.user); setMessages(d.messages); }).catch((e) => setError(e.message));
+    api.chat(userId).then((d) => { setOther(d.user); setMessages(d.messages); window.dispatchEvent(new Event("gc-badges")); }).catch((e) => setError(e.message));
   }, [userId]);
 
   useEffect(() => {
@@ -213,40 +215,16 @@ function ChatPane({ userId }) {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, typing]);
 
-  useEffect(() => {
-    const root = boxRef.current;
-    if (!root) return;
-    const unread = messages.filter(m => m.sender_id !== me.id && !m.read_at);
-    const updateBelow = () => setBelow(unread.filter(m => {
-      const el = document.getElementById(`msg-${m.id}`);
-      return el && el.getBoundingClientRect().top >= root.getBoundingClientRect().bottom;
-    }).length);
-    const pending = new Set();
-    let timer;
-    const observer = new IntersectionObserver(entries => {
-      if (document.visibilityState !== "visible") return;
-      entries.filter(e => e.isIntersecting).forEach(e => { pending.add(Number(e.target.dataset.messageId)); observer.unobserve(e.target); });
-      clearTimeout(timer);
-      if (pending.size) timer = setTimeout(async () => {
-        const ids = [...pending]; pending.clear();
-        try {
-          await api.readMessages(userId, ids);
-          setMessages(cur => cur.map(m => ids.includes(m.id) ? { ...m, read_at: new Date().toISOString() } : m));
-          window.dispatchEvent(new Event("gc-counts"));
-        } catch { load(); }
-      }, 150);
-    }, { root, threshold: 0 });
-    const observe = () => unread.forEach(m => { const el = document.getElementById(`msg-${m.id}`); if (el) observer.observe(el); });
-    observe(); updateBelow();
-    root.addEventListener("scroll", updateBelow);
-    document.addEventListener("visibilitychange", observe);
-    return () => { observer.disconnect(); clearTimeout(timer); root.removeEventListener("scroll", updateBelow); document.removeEventListener("visibilitychange", observe); };
-  }, [messages, me.id, userId, load]);
-
   function onScroll() {
     const el = boxRef.current;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   }
+
+  // photos change the height after they load: stay at the latest message
+  const keepBottom = useCallback(() => {
+    const el = boxRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, []);
 
   function clearImage() {
     setImage(null);
@@ -365,6 +343,7 @@ function ChatPane({ userId }) {
                 onReply={startReply}
                 onJump={jumpTo}
                 onOpenImage={openImage}
+                onImageLoad={keepBottom}
                 onChanged={load}
               />
             </div>
@@ -377,7 +356,6 @@ function ChatPane({ userId }) {
         )}
       </div>
 
-      {below > 0 && <button className="unread-jump" aria-label={`${below} new messages, jump to latest`} onClick={() => { stick.current = true; boxRef.current.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" }); }}><span className="down-arrow"><Icon name="up" size={18} /></span> {badgeText(below)} new messages</button>}
       {error && <div className="alert chat-alert">{error}</div>}
       {replyTo && (
         <div className="reply-bar">

@@ -7,10 +7,10 @@ const session = require("express-session");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const db = require("./database");
-const notifications = require("./notification-counts");
-const { sitemapXml } = require("./sitemap");
+const captcha = require("./captcha");
 
 const app = express();
+app.set("trust proxy", 1); // behind Render's proxy: req.ip is the visitor's address
 const port = process.env.PORT || 5000;
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "iradukundas814@gmail.com";
 const MESSAGE_LIMIT = Number(process.env.MESSAGE_LIMIT) || 500; // messages a user may keep
@@ -103,6 +103,62 @@ function pushEvent(userId, data) {
     const line = `data: ${JSON.stringify(data)}\n\n`;
     for (const res of set) res.write(line);
 }
+// Same, for everyone who is online except one person (used for new posts and statuses)
+function broadcast(data, exceptId) {
+    const line = `data: ${JSON.stringify(data)}\n\n`;
+    for (const [id, set] of streams) {
+        if (id === Number(exceptId)) continue;
+        for (const res of set) res.write(line);
+    }
+}
+
+/* ---------- "I am not a robot" check on signup ---------- */
+// Option 1 (recommended): Cloudflare Turnstile. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET.
+// Option 2 (default, no account needed): a picture with 6 digits made by this server.
+const TURNSTILE_SITE_KEY = process.env.TURNSTILE_SITE_KEY || "";
+const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET || "";
+const TURNSTILE_URL = process.env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const useTurnstile = !!(TURNSTILE_SITE_KEY && TURNSTILE_SECRET);
+
+// very small rate limiter (per visitor address, kept in memory)
+const hits = new Map();
+function tooMany(key, max, windowMs) {
+    const now = Date.now();
+    const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+    list.push(now);
+    hits.set(key, list);
+    if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < windowMs)) hits.delete(k);
+    return list.length > max;
+}
+
+app.get("/api/captcha/config", (req, res) =>
+    res.json(useTurnstile ? { provider: "turnstile", siteKey: TURNSTILE_SITE_KEY } : { provider: "builtin" }));
+
+app.get("/api/captcha", (req, res) => {
+    if (useTurnstile) return res.status(404).json({ message: "Not used" });
+    if (tooMany(`pic:${req.ip}`, 60, 10 * 60 * 1000)) return res.status(429).json({ message: "Too many requests. Try again in a few minutes." });
+    const { token, image } = captcha.issue();
+    res.set("Cache-Control", "no-store");
+    res.json({ token, image });
+});
+
+async function verifyHuman(req) {
+    if (req.body.website) return false; // hidden field that only robots fill in
+    if (useTurnstile) {
+        const response = req.body.cfToken;
+        if (!response) return false;
+        const params = new URLSearchParams({ secret: TURNSTILE_SECRET, response });
+        if (req.ip) params.set("remoteip", req.ip);
+        try {
+            const r = await fetch(TURNSTILE_URL, { method: "POST", body: params });
+            return !!(await r.json()).success;
+        } catch (e) {
+            console.error("Human check service failed:", e.message);
+            return false;
+        }
+    }
+    return captcha.checkPictureCode(req.body.captchaToken, req.body.captchaAnswer);
+}
 
 /* ---------- auth ---------- */
 async function activate(userId) {
@@ -114,6 +170,11 @@ async function activate(userId) {
 app.post("/api/register/start", upload.single("avatar"), async (req, res) => {
     const { firstname, lastname = "", contact, password } = req.body;
     const fail = (status, message) => { removeFile(relPath(req.file)); return res.status(status).json({ message }); };
+    if (tooMany(`signup:${req.ip}`, 20, 60 * 60 * 1000)) return fail(429, "Too many sign-up attempts from this connection. Please try again later.");
+    if (!(await verifyHuman(req))) {
+        removeFile(relPath(req.file));
+        return res.status(400).json({ message: "The human check failed. Please try again.", captchaFailed: true });
+    }
     const c = parseContact(contact);
     if (!firstname || !firstname.trim()) return fail(400, "Enter your first name.");
     if (!c) return fail(400, "Enter a valid email, or a phone number with country code like +250788123456.");
@@ -235,25 +296,27 @@ app.post("/api/chats/:id/typing", requireAuth, (req, res) => {
     res.json({ ok: true });
 });
 
-/* ---------- notification counts (private, per account) ---------- */
-app.get("/api/counts", requireAuth, async (req, res) => {
-    res.json(await notifications.counts(db, req.session.user_id));
+/* ---------- number badges: unread messages, new posts, new statuses ---------- */
+app.get("/api/badges", requireAuth, async (req, res) => {
+    const meId = req.session.user_id;
+    // first time ever: start counting new posts from now
+    await db.query("INSERT IGNORE INTO user_seen (user_id, posts_seen_at) VALUES (?, NOW())", [meId]);
+    const [chats] = await db.query("SELECT COUNT(*) AS n FROM messages WHERE receiver_id = ? AND read_at IS NULL", [meId]);
+    const [posts] = await db.query(
+        `SELECT COUNT(*) AS n FROM posts p
+         WHERE p.user_id != ? AND p.created_at > (NOW() - INTERVAL 24 HOUR)
+           AND p.created_at > (SELECT posts_seen_at FROM user_seen WHERE user_id = ?)`, [meId, meId]);
+    const [status] = await db.query(
+        `SELECT COUNT(*) AS n FROM statuses s
+         WHERE s.user_id IN (${MUTUAL}) AND s.created_at > (NOW() - INTERVAL 24 HOUR)
+           AND NOT EXISTS (SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = ?)`, [meId, meId]);
+    res.json({ chats: Number(chats[0].n), posts: Number(posts[0].n), status: Number(status[0].n) });
 });
-app.post("/api/chats/:id/read", requireAuth, async (req, res) => {
-    const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number))]
-        .filter(n => Number.isSafeInteger(n) && n > 0).slice(0, 500);
-    if (ids.length) {
-        await db.query("UPDATE messages SET read_at = UTC_TIMESTAMP() WHERE mess_id IN (?) AND sender_id = ? AND receiver_id = ? AND read_at IS NULL",
-            [ids, req.params.id, req.session.user_id]);
-        pushEvent(req.session.user_id, { type: "counts" });
-    }
-    res.json({ ok: true });
-});
-app.post("/api/posts/:id/view", requireAuth, async (req, res) => {
-    await db.query(`INSERT IGNORE INTO post_views(post_id, user_id)
-        SELECT post_id, ? FROM posts WHERE post_id = ? AND user_id != ? AND created_at > (NOW() - INTERVAL 24 HOUR)`,
-        [req.session.user_id, req.params.id, req.session.user_id]);
-    pushEvent(req.session.user_id, { type: "counts" });
+
+// the person opened the Posts page: everything up to now is "seen"
+app.post("/api/seen/posts", requireAuth, async (req, res) => {
+    await db.query(
+        "INSERT INTO user_seen (user_id, posts_seen_at) VALUES (?, NOW()) ON DUPLICATE KEY UPDATE posts_seen_at = NOW()", [req.session.user_id]);
     res.json({ ok: true });
 });
 
@@ -292,6 +355,9 @@ app.get("/api/users", requireAuth, async (req, res) => {
     const [recent] = await db.query(
         "SELECT sender_id, receiver_id, message, image_path, created_at FROM messages WHERE sender_id = ? OR receiver_id = ? ORDER BY created_at DESC LIMIT 1000",
         [meId, meId]);
+    const [unreadRows] = await db.query(
+        "SELECT sender_id, COUNT(*) AS n FROM messages WHERE receiver_id = ? AND read_at IS NULL GROUP BY sender_id", [meId]);
+    const unread = new Map(unreadRows.map((r) => [r.sender_id, Number(r.n)]));
     const byId = new Map(users.map((u) => [u.user_id, u]));
     const last = new Map();
     for (const m of recent) {
@@ -300,8 +366,7 @@ app.get("/api/users", requireAuth, async (req, res) => {
             last.set(otherId, { text: m.message || (m.image_path ? "📷 Photo" : ""), at: m.created_at, mine: m.sender_id === meId });
         }
     }
-    const unread = await notifications.unreadBySender(db, meId);
-    const list = users.map((u) => ({ ...publicUser(u), unread: unread.get(Number(u.user_id)) || 0, last: last.get(u.user_id) || null }));
+    const list = users.map((u) => ({ ...publicUser(u), last: last.get(u.user_id) || null, unread: unread.get(u.user_id) || 0 }));
     list.sort((a, b) => {
         if (a.last && b.last) return new Date(b.last.at) - new Date(a.last.at);
         if (a.last) return -1;
@@ -317,17 +382,19 @@ app.get("/api/chats/:id", requireAuth, async (req, res) => {
     if (!other || !other.verified) return res.status(404).json({ message: "User not found" });
     const me = await getUser(meId);
     const [rows] = await db.query(
-        `SELECT m.mess_id AS id, m.message, m.sender_id, m.created_at, m.read_at, m.image_path AS image, m.reply_to,
+        `SELECT m.mess_id AS id, m.message, m.sender_id, m.created_at, m.image_path AS image, m.reply_to,
                 r.mess_id AS r_id, r.sender_id AS r_sender, r.message AS r_message, r.image_path AS r_image
          FROM messages m LEFT JOIN messages r ON r.mess_id = m.reply_to
          WHERE (m.sender_id = ? AND (m.receiver_id = ? OR m.receiver_m = ?))
             OR (m.sender_id = ? AND (m.receiver_id = ? OR m.receiver_m = ?))
          ORDER BY m.created_at ASC, m.mess_id ASC`,
         [meId, other.user_id, contactOf(other), other.user_id, meId, contactOf(me)]);
+    // the person is looking at this chat now: their unread messages from it are read
+    await db.query("UPDATE messages SET read_at = NOW() WHERE receiver_id = ? AND sender_id = ? AND read_at IS NULL", [meId, other.user_id]);
     res.json({
         user: publicUser(other),
         messages: rows.map((r) => ({
-            id: r.id, message: r.message, sender_id: r.sender_id, created_at: r.created_at, read_at: r.read_at, image: r.image,
+            id: r.id, message: r.message, sender_id: r.sender_id, created_at: r.created_at, image: r.image,
             reply: r.reply_to
                 ? (r.r_id ? { id: r.r_id, mine: r.r_sender === meId, message: r.r_message, image: r.r_image } : { deleted: true })
                 : null
@@ -376,13 +443,25 @@ app.delete("/api/messages/:id", requireAuth, async (req, res) => {
 /* ---------- status (WhatsApp-style 24h posts) ---------- */
 const ACTIVE = "s.created_at > (NOW() - INTERVAL 24 HOUR)";
 
+// A status can be seen only by people connected by a follow AND a follow back (and by its owner).
+// MUTUAL(?) = the people who follow each other with user ?
+const MUTUAL = `SELECT f1.following_id FROM follows f1
+    JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
+    WHERE f1.follower_id = ?`;
+async function areMutual(a, b) {
+    const [rows] = await db.query(
+        `SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
+         WHERE f1.follower_id = ? AND f1.following_id = ?`, [a, b]);
+    return rows.length > 0;
+}
+
 app.get("/api/statuses", requireAuth, async (req, res) => {
     const meId = req.session.user_id;
     const [rows] = await db.query(
         `SELECT s.status_id AS id, s.user_id, s.type, s.content_path AS image, s.caption, s.bg, s.created_at,
             (SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.status_id) AS views,
             EXISTS(SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = ?) AS viewed
-         FROM statuses s WHERE ${ACTIVE} ORDER BY s.created_at ASC`, [meId]);
+         FROM statuses s WHERE ${ACTIVE} AND (s.user_id = ? OR s.user_id IN (${MUTUAL})) ORDER BY s.created_at ASC`, [meId, meId, meId]);
 
     const ids = [...new Set(rows.map((r) => r.user_id))];
     const users = new Map();
@@ -417,14 +496,18 @@ app.post("/api/statuses", requireAuth, upload.single("image"), async (req, res) 
     if (!req.file && !caption) return res.status(400).json({ message: "Add a photo or some text." });
     await db.query("INSERT INTO statuses(user_id, type, content_path, caption, bg) VALUES(?,?,?,?,?)",
         [req.session.user_id, req.file ? "image" : "text", relPath(req.file), caption || null, req.file ? null : bg]);
+    const [friends] = await db.query(
+        `SELECT f1.following_id AS id FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
+         WHERE f1.follower_id = ?`, [req.session.user_id]);
+    friends.forEach((f) => pushEvent(f.id, { type: "status", from: req.session.user_id }));
     res.json({ ok: true });
 });
 
 app.post("/api/statuses/:id/view", requireAuth, async (req, res) => {
     const [rows] = await db.query("SELECT user_id FROM statuses WHERE status_id = ?", [req.params.id]);
     if (rows.length && rows[0].user_id !== req.session.user_id) {
+        if (!(await areMutual(req.session.user_id, rows[0].user_id))) return res.status(403).json({ message: "Not allowed" });
         await db.query("INSERT IGNORE INTO status_views(status_id, viewer_id) VALUES(?,?)", [req.params.id, req.session.user_id]);
-        pushEvent(req.session.user_id, { type: "counts" });
     }
     res.json({ ok: true });
 });
@@ -511,6 +594,7 @@ app.post("/api/posts", requireAuth, upload.single("image"), async (req, res) => 
     if (!content && !req.file) return res.status(400).json({ message: "Write something or add a photo." });
     await db.query("INSERT INTO posts(user_id, content, image_path) VALUES(?,?,?)",
         [req.session.user_id, content || null, relPath(req.file)]);
+    broadcast({ type: "post", from: req.session.user_id }, req.session.user_id);
     res.json({ ok: true });
 });
 
@@ -588,14 +672,27 @@ app.get("/api/people", requireAuth, async (req, res) => {
     const [followerRows] = await db.query("SELECT follower_id AS id FROM follows WHERE following_id = ?", [meId]);
     const iFollow = new Set(mineRows.map((r) => r.id));
     const followsMe = new Set(followerRows.map((r) => r.id));
+    const requests = [...followsMe].filter((id) => !iFollow.has(id)); // follow you, waiting for your follow back
 
-    let users;
+    // Which people may be listed:
+    //  - Find people + a search      -> anyone on GoChat
+    //  - Find people, no search      -> only those who follow you and wait for a follow back
+    //  - Followers / Following       -> only those people
+    let ids = null;
+    if (tab === "followers") ids = [...followsMe];
+    else if (tab === "following") ids = [...iFollow];
+    else if (!search) ids = requests;
+
+    let users = [];
     if (search) {
         const s = searchClause(search);
-        [users] = await db.query(
-            `SELECT * FROM users WHERE verified = 1 AND user_id != ? AND ${s.sql} ORDER BY firstname LIMIT 200`, [meId, ...s.params]);
-    } else {
-        [users] = await db.query("SELECT * FROM users WHERE verified = 1 AND user_id != ? ORDER BY firstname LIMIT 200", [meId]);
+        if (!ids || ids.length) {
+            [users] = await db.query(
+                `SELECT * FROM users WHERE verified = 1 AND user_id != ? AND ${s.sql}${ids ? " AND user_id IN (?)" : ""} ORDER BY firstname LIMIT 100`,
+                ids ? [meId, ...s.params, ids] : [meId, ...s.params]);
+        }
+    } else if (ids.length) {
+        [users] = await db.query("SELECT * FROM users WHERE verified = 1 AND user_id != ? AND user_id IN (?) ORDER BY firstname LIMIT 200", [meId, ids]);
     }
 
     const counts = new Map();
@@ -605,14 +702,12 @@ app.get("/api/people", requireAuth, async (req, res) => {
         c.forEach((r) => counts.set(r.id, Number(r.n)));
     }
 
-    let list = users.map((u) => ({
+    const list = users.map((u) => ({
         ...publicUser(u), iFollow: iFollow.has(u.user_id), followsMe: followsMe.has(u.user_id), followers: counts.get(u.user_id) || 0
     }));
-    if (tab === "followers") list = list.filter((u) => u.followsMe);
-    if (tab === "following") list = list.filter((u) => u.iFollow);
     list.sort((a, b) => (Number(b.followsMe && !b.iFollow) - Number(a.followsMe && !a.iFollow)) || a.name.localeCompare(b.name));
 
-    res.json({ people: list, stats: { followers: followsMe.size, following: iFollow.size } });
+    res.json({ people: list, searching: !!search, stats: { followers: followsMe.size, following: iFollow.size, requests: requests.length } });
 });
 
 app.post("/api/follow/:id", requireAuth, async (req, res) => {
@@ -620,11 +715,13 @@ app.post("/api/follow/:id", requireAuth, async (req, res) => {
     if (target === req.session.user_id) return res.status(400).json({ message: "You cannot follow yourself." });
     if (!(await getUser(target))) return res.status(404).json({ message: "User not found" });
     await db.query("INSERT IGNORE INTO follows(follower_id, following_id) VALUES(?,?)", [req.session.user_id, target]);
+    pushEvent(target, { type: "status", from: req.session.user_id }); // they may now see each other's status
     res.json({ ok: true });
 });
 
 app.delete("/api/follow/:id", requireAuth, async (req, res) => {
     await db.query("DELETE FROM follows WHERE follower_id = ? AND following_id = ?", [req.session.user_id, req.params.id]);
+    pushEvent(req.params.id, { type: "status", from: req.session.user_id });
     res.json({ ok: true });
 });
 
@@ -738,12 +835,6 @@ app.get("/api/admin/tables", requireAuth, async (req, res) => {
     const [follows] = await db.query("SELECT * FROM follows ORDER BY created_at DESC LIMIT 500");
     const [warnings] = await db.query("SELECT * FROM message_warnings");
     res.json({ users, messages, statuses, posts, follows, warnings });
-});
-
-/* ---------- public sitemap: never include private /app pages ---------- */
-app.get("/sitemap.xml", (req, res) => {
-    try { res.type("application/xml").send(sitemapXml(process.env.SITE_URL || "https://gochati.onrender.com")); }
-    catch { res.status(503).type("text/plain").send("Set SITE_URL to your public HTTPS website address to enable the sitemap."); }
 });
 
 /* ---------- React app ---------- */

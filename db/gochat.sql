@@ -42,10 +42,12 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id  INT,
   image_path VARCHAR(255),
   reply_to   INT,
+  read_at    DATETIME,
   created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_messages_sender (sender_id),
   INDEX idx_messages_receiver (receiver_m),
-  INDEX idx_messages_receiver_id (receiver_id)
+  INDEX idx_messages_receiver_id (receiver_id),
+  INDEX idx_messages_unread (receiver_id, read_at)
 );
 
 -- statuses: 24-hour status updates (type is image or text)
@@ -136,6 +138,12 @@ CREATE TABLE IF NOT EXISTS verification_codes (
 
 -- If your database already exists from an earlier version, just start the app once:
 -- it adds the new columns (phone, verified, receiver_id, reply_to) by itself.
+
+-- user_seen: the last time each person opened the Posts page (used to count new posts)
+CREATE TABLE IF NOT EXISTS user_seen (
+  user_id       INT      NOT NULL PRIMARY KEY,
+  posts_seen_at DATETIME NOT NULL
+);
 
 -- Your admin account (password is a bcrypt hash)
 INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
@@ -249,6 +257,12 @@ INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 -- Follow back: user 1 follows user 2 (same query with the ids swapped)
 -- INSERT IGNORE INTO follows (follower_id, following_id) VALUES (1, 2);
 
+-- People who follow user 1 but user 1 has not followed back yet (follow back suggestions)
+-- SELECT follower_id FROM follows WHERE following_id = 1 AND follower_id NOT IN (SELECT following_id FROM follows WHERE follower_id = 1);
+
+-- Friends of user 1 = people who follow each other with user 1 (only they can see each other's status)
+-- SELECT f1.following_id FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id WHERE f1.follower_id = 1;
+
 -- Unfollow
 -- DELETE FROM follows WHERE follower_id = 2 AND following_id = 1;
 
@@ -285,9 +299,31 @@ INSERT IGNORE INTO users (firstname, lastname, email, password) VALUES
 -- Tell the person what happened
 -- INSERT INTO notices (user_id, text) VALUES (1, 'We deleted your 100 oldest messages.');
 
+-- ===== Number badges (unread messages, new posts, new statuses) =====
+-- A message is unread while read_at is empty. How many unread messages does user 1 have?
+-- SELECT COUNT(*) FROM messages WHERE receiver_id = 1 AND read_at IS NULL;
+
+-- Unread messages of user 1, per person who sent them
+-- SELECT sender_id, COUNT(*) AS unread FROM messages WHERE receiver_id = 1 AND read_at IS NULL GROUP BY sender_id;
+
+-- User 1 opened the chat with user 2: mark those messages as read
+-- UPDATE messages SET read_at = NOW() WHERE receiver_id = 1 AND sender_id = 2 AND read_at IS NULL;
+
+-- New posts for user 1: other people's posts from the last 24 hours, newer than the last time user 1 opened Posts
+-- SELECT COUNT(*) FROM posts WHERE user_id != 1 AND created_at > NOW() - INTERVAL 24 HOUR AND created_at > (SELECT posts_seen_at FROM user_seen WHERE user_id = 1);
+
+-- User 1 opened the Posts page
+-- INSERT INTO user_seen (user_id, posts_seen_at) VALUES (1, NOW()) ON DUPLICATE KEY UPDATE posts_seen_at = NOW();
+
+-- New statuses for user 1: statuses of friends (people who follow each other with user 1) from the last 24 hours that user 1 has not viewed yet
+-- SELECT COUNT(*) FROM statuses s WHERE s.user_id IN (SELECT f1.following_id FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id WHERE f1.follower_id = 1) AND s.created_at > NOW() - INTERVAL 24 HOUR AND NOT EXISTS (SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = 1);
+
 -- ===== Status =====
 -- Statuses from the last 24 hours
 -- SELECT * FROM statuses WHERE created_at > NOW() - INTERVAL 24 HOUR ORDER BY created_at;
+
+-- Statuses user 1 may see: their own, and those of friends (people who follow each other with user 1)
+-- SELECT * FROM statuses WHERE created_at > NOW() - INTERVAL 24 HOUR AND (user_id = 1 OR user_id IN (SELECT f1.following_id FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id WHERE f1.follower_id = 1)) ORDER BY created_at;
 
 -- Mark a status as viewed (status 1 viewed by user 2) and count views
 -- INSERT IGNORE INTO status_views (status_id, viewer_id) VALUES (1, 2);

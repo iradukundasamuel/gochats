@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fileUrl } from "../api";
 import { useAuth } from "../context";
-import CountBadge from "../components/CountBadge";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import { STATUS_BACKGROUNDS, fmtAgo } from "../utils";
+import { Badge } from "../badges";
 
 /* ---------- create a status ---------- */
 function Composer({ onClose, onPosted }) {
@@ -238,7 +238,7 @@ export default function Status() {
   const [viewer, setViewer] = useState(null); // { group, start, own }
 
   const load = useCallback(() => {
-    api.statuses().then((d) => { setData(d); setLoading(false); }).catch(() => setLoading(false));
+    api.statuses().then((d) => { setData(d); setLoading(false); window.dispatchEvent(new Event("gc-badges")); }).catch(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -259,11 +259,11 @@ export default function Status() {
   const row = (g) => (
     <button key={g.user.id} className="status-row" onClick={() => openOthers(g)}>
       <Avatar user={g.user} size={50} ring={g.allViewed ? "seen" : "new"} />
-      <div>
+      <div className="grow">
         <strong>{g.user.name}</strong>
         <small>{g.items.length > 1 ? `${g.items.length} updates · ` : ""}{fmtAgo(g.latest)}</small>
       </div>
-      <CountBadge count={g.items.filter(x => !x.viewed).length} label="unseen statuses" className="status-count" />
+      <Badge count={g.items.filter((i) => !i.viewed).length} className="inline" />
     </button>
   );
 
@@ -288,11 +288,12 @@ export default function Status() {
         <button className="btn btn-primary btn-sm" onClick={() => setComposer(true)}><Icon name="plus" size={16} /> Add</button>
       </div>
 
+      <p className="people-note">Your status is seen by people you follow who follow you back.</p>
       {loading && <p className="muted pad">Loading…</p>}
       {!loading && data.others.length === 0 && (
         <div className="empty small">
           <div className="empty-icon"><Icon name="status" size={30} /></div>
-          <p>No status updates from friends yet.<br />Updates disappear after 24 hours.</p>
+          <p>No status updates to show.<br />You see the status of people you follow who follow you back. Updates disappear after 24 hours.</p>
         </div>
       )}
       {unseen.length > 0 && <><h4 className="section-label">Recent updates</h4><div className="status-list">{unseen.map(row)}</div></>}

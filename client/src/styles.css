@@ -471,11 +471,90 @@ th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted)
 @media (min-width: 821px) { .rail-me { margin-top: 4px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 0.01ms !important; } }
 
-/* Unread/unseen counters, desktop and mobile. */
-.count-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; flex: none; line-height: 1; }
-.nav-icon { position: relative; display: inline-flex; }
-.nav-icon .count-badge { position: absolute; top: -7px; right: -14px; border: 2px solid var(--surface); min-width: 23px; height: 23px; }
-.status-count { margin-left: auto; }
-.chat-pane { position: relative; }
-.unread-jump { position: absolute; right: 18px; bottom: 90px; z-index: 10; display: flex; align-items: center; gap: 6px; border: none; border-radius: 999px; padding: 10px 14px; background: var(--primary); color: #fff; font-weight: 600; box-shadow: 0 4px 16px #0002; }
-.down-arrow { display: inline-flex; transform: rotate(180deg); }
+/* ===== Number badges (unread messages, new posts, new statuses) ===== */
+.icon-wrap { position: relative; display: inline-flex; }
+.badge {
+  position: absolute; top: -8px; right: -13px; z-index: 2;
+  min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box;
+  display: grid; place-items: center; border-radius: 999px;
+  background: var(--danger); color: #fff; font-size: 0.68rem; font-weight: 700; line-height: 1;
+  border: 2px solid var(--surface); animation: pop 0.18s ease;
+}
+.badge.inline { position: static; flex: none; border-color: transparent; }
+@keyframes pop { from { transform: scale(0.5); } to { transform: scale(1); } }
+.contact-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.contact-bottom p { margin-top: 0; min-width: 0; }
+.contact.unread .contact-top strong { font-weight: 800; }
+.contact.unread .contact-top small { color: var(--primary); font-weight: 700; }
+.contact.unread .contact-bottom p { color: var(--text); font-weight: 600; }
+.status-row .badge.inline { margin-left: auto; }
+@media (max-width: 820px) { .badge { top: -6px; right: -12px; } }
+
+.people-note { margin: 10px 4px 6px; font-size: 0.82rem; color: var(--faint); line-height: 1.4; }
+.people-list { margin-top: 10px; }
+
+/* ===== Human check (signup) ===== */
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.captcha-pic { display: flex; align-items: center; gap: 8px; }
+.captcha-pic img, .captcha-skel { flex: 1; min-width: 0; width: 100%; aspect-ratio: 3 / 1; border-radius: 12px; border: 1px solid var(--border); background: #eef0f8; }
+.captcha-skel { background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+.turnstile-box { min-height: 72px; display: grid; place-items: center; }
+.human-note { text-align: center; }
+
+/* ===== First page (landing) and login/signup on phones ===== */
+body { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.landing { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.landing-nav { padding-top: calc(18px + env(safe-area-inset-top)); }
+.landing-foot { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
+
+@media (max-width: 820px) {
+  .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .landing-nav { padding: calc(12px + env(safe-area-inset-top)) 16px 10px; gap: 8px; }
+  .brand { font-size: 1.1rem; gap: 8px; }
+  .brand img { width: 32px; height: 32px; border-radius: 9px; }
+  .landing-actions { gap: 6px; }
+  .landing-actions .btn { padding: 9px 14px; font-size: 0.9rem; min-height: 40px; }
+  .hero {
+    min-height: calc(100vh - 66px - 80px);
+    min-height: calc(100svh - 66px - 80px - env(safe-area-inset-top));   /* the hero fills the first screen; the first card peeks in */
+    align-content: center; padding: 20px 20px 40px; gap: 16px;
+  }
+  .hero h1 { font-size: clamp(1.85rem, 8.6vw, 2.6rem); line-height: 1.12; }
+  .hero h1 br { display: none; }
+  .hero p { font-size: 1rem; line-height: 1.55; }
+  .hero-cta { flex-direction: column; width: 100%; max-width: 380px; gap: 10px; }
+  .hero-cta .btn { width: 100%; min-height: 50px; }
+  .features { grid-template-columns: 1fr; gap: 10px; padding: 4px 16px 36px; }
+  .feature { display: grid; grid-template-columns: 44px 1fr; column-gap: 14px; align-items: start; padding: 16px; }
+  .feature-icon { grid-row: 1 / span 2; width: 44px; height: 44px; }
+  .feature h3 { margin: 0 0 2px; font-size: 1rem; }
+  .feature p { font-size: 0.9rem; }
+  .landing-foot { flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 22px 16px calc(22px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 360px) {
+  .landing-nav { padding-left: 12px; padding-right: 12px; }
+  .brand { font-size: 1rem; }
+  .landing-actions .btn { padding: 8px 10px; font-size: 0.85rem; }
+  .landing-actions .icon-btn { width: 36px; height: 36px; }
+  .hero h1 { font-size: 1.7rem; }
+}
+@media (max-width: 340px) {
+  .landing-actions .icon-btn { display: none; }   /* very small screens: the theme switch stays in Settings */
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .hero { min-height: 0; padding: 18px 24px 28px; gap: 12px; }
+  .hero h1 { font-size: 1.8rem; }
+  .hero-cta { flex-direction: row; max-width: none; width: auto; }
+  .hero-cta .btn { width: auto; min-height: 44px; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .landing .btn, .auth .btn { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .auth-top { padding: calc(12px + env(safe-area-inset-top)) 16px 8px; }
+  .auth-card { width: calc(100% - 24px); margin: 8px auto 24px; padding: 22px 16px; }
+  .auth-card h1 { font-size: 1.4rem; }
+  .code-input { letter-spacing: 0.3em; font-size: 1.5rem !important; }
+}

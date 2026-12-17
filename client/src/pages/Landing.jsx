@@ -27,7 +27,7 @@ export default function Landing() {
       <section className="hero">
         <div className="hero-glow" />
         <span className="pill">Simple. Fast. Social.</span>
-        <h1>Chat with your people,<br /><span className="grad">share your moments.</span></h1>
+        <h1>Chat with your people,{" "}<br /><span className="grad">share your moments.</span></h1>
         <p>
           GoChat is a chat and social app with 24-hour posts, likes, comments, follows and status updates.
           Chat, post, like, comment and follow friends. Create an account and start talking.
@@ -53,7 +53,7 @@ export default function Landing() {
           <strong>Contact</strong>
           <p>iradukundas814@gmail.com · +250 727 212 099</p>
         </div>
-        <p>&copy; 2026 Iradukunda Samuel. All rights reserved. · <Link to="/install">Get the app</Link></p>
+        <p>&copy; 2026 Goprin Technologies. All rights reserved. · Developed by Iradukunda Samuel · <Link to="/install">Get the app</Link></p>
       </footer>
     </div>
   );

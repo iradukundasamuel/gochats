@@ -7,8 +7,8 @@ import { fmtDateTime } from "../utils";
 import Avatar from "./Avatar";
 import Icon from "./Icon";
 import ThemeToggle from "./ThemeToggle";
-import { StreamProvider, useStream } from "../stream";
-import CountBadge from "./CountBadge";
+import { StreamProvider } from "../stream";
+import { Badge, BadgeProvider, useBadges } from "../badges";
 
 function Banners() {
   const [quota, setQuota] = useState(null);
@@ -52,30 +52,19 @@ function Banners() {
   );
 }
 
-function ShellContent() {
+function ShellInner() {
+  const { badges } = useBadges();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { installed } = useInstall();
-  const { subscribe } = useStream();
-  const [counts, setCounts] = useState({});
-  useEffect(() => {
-    let active = true;
-    const load = () => api.counts().then(d => { if (active) setCounts(d); }).catch(() => {});
-    load();
-    const t = setInterval(load, 15000);
-    const off = subscribe(ev => { if (ev.type !== "typing") load(); });
-    window.addEventListener("gc-counts", load);
-    window.addEventListener("focus", load);
-    return () => { active = false; clearInterval(t); off(); window.removeEventListener("gc-counts", load); window.removeEventListener("focus", load); };
-  }, [subscribe]);
   const inChat = /^\/app\/chats\/\d+/.test(pathname);
 
   const links = [
-    { to: "/app/chats", icon: "chat", label: "Chats" },
-    { to: "/app/feed", icon: "feed", label: "Posts" },
+    { to: "/app/chats", icon: "chat", label: "Chats", badge: badges.chats },
+    { to: "/app/feed", icon: "feed", label: "Posts", badge: badges.posts },
     { to: "/app/people", icon: "users", label: "People" },
-    { to: "/app/status", icon: "status", label: "Status" },
+    { to: "/app/status", icon: "status", label: "Status", badge: badges.status },
     { to: "/app/settings", icon: "settings", label: "Settings" },
     ...(user.isAdmin ? [{ to: "/app/admin", icon: "shield", label: "Admin" }] : [])
   ];
@@ -87,7 +76,7 @@ function ShellContent() {
         <div className="rail-links">
           {links.map((l) => (
             <NavLink key={l.to} to={l.to} className={({ isActive }) => `rail-link ${isActive ? "active" : ""}`}>
-              <span className="nav-icon"><Icon name={l.icon} /><CountBadge count={counts[l.to === "/app/feed" ? "posts" : l.to.split("/").pop()]} label={l.label === "Chats" ? "unread messages" : `unseen ${l.label.toLowerCase()}`} /></span>
+              <span className="icon-wrap"><Icon name={l.icon} /><Badge count={l.badge} /></span>
               <span>{l.label}</span>
             </NavLink>
           ))}
@@ -111,4 +100,12 @@ function ShellContent() {
   );
 }
 
-export default function Shell() { return <StreamProvider><ShellContent /></StreamProvider>; }
+export default function Shell() {
+  return (
+    <StreamProvider>
+      <BadgeProvider>
+        <ShellInner />
+      </BadgeProvider>
+    </StreamProvider>
+  );
+}

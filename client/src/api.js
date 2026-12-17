@@ -13,10 +13,9 @@ async function request(path, { method = "GET", body, form } = {}) {
 
 export const api = {
   me: () => request("/me"),
-  counts: () => request("/counts"),
-  readMessages: (id, ids) => request(`/chats/${id}/read`, { method: "POST", body: { ids } }),
-  viewPost: (id) => request(`/posts/${id}/view`, { method: "POST" }),
   login: (body) => request("/login", { method: "POST", body }),
+  captchaConfig: () => request("/captcha/config"),
+  captcha: () => request("/captcha"),
   registerStart: (form) => request("/register/start", { method: "POST", form }),
   logout: () => request("/logout", { method: "POST" }),
 
@@ -61,6 +60,9 @@ export const api = {
   deleteConversation: (userId) => request(`/quota/conversations/${userId}`, { method: "DELETE" }),
   notices: () => request("/notices"),
   readNotices: () => request("/notices/read", { method: "POST" }),
+
+  badges: () => request("/badges"),
+  markPostsSeen: () => request("/seen/posts", { method: "POST" }),
 
   admin: () => request("/admin/tables")
 };

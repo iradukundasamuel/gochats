@@ -4,7 +4,6 @@ import { useAuth } from "../context";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import ImageViewer from "../components/ImageViewer";
-import { badgeText } from "../badge";
 import { fmtAgo, fmtExpires } from "../utils";
 
 const PAGE = 10;
@@ -65,18 +64,6 @@ function Comments({ post, onCount }) {
 }
 
 function PostCard({ post, onDeleted }) {
-  const cardRef = useRef();
-  useEffect(() => {
-    if (post.mine) return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting) && document.visibilityState === "visible") {
-        observer.disconnect();
-        api.viewPost(post.id).then(() => window.dispatchEvent(new Event("gc-counts"))).catch(() => {});
-      }
-    }, { threshold: 0.1 });
-    observer.observe(cardRef.current);
-    return () => observer.disconnect();
-  }, [post.id, post.mine]);
   const [liked, setLiked] = useState(post.liked);
   const [likes, setLikes] = useState(post.likes);
   const [count, setCount] = useState(post.comments);
@@ -106,7 +93,7 @@ function PostCard({ post, onDeleted }) {
   }
 
   return (
-    <article className="card post" ref={cardRef}>
+    <article className="card post">
       <header>
         <Avatar user={post.user} size={44} />
         <div className="grow">
@@ -318,7 +305,7 @@ export default function Feed() {
       </div>
 
       {pending.length > 0 && (
-        <button className="new-posts-pill" onClick={showPending}><Icon name="up" size={16} /> {badgeText(pending.length)} new {pending.length === 1 ? "post" : "posts"}</button>
+        <button className="new-posts-pill" onClick={showPending}><Icon name="up" size={16} /> {pending.length} new {pending.length === 1 ? "post" : "posts"}</button>
       )}
 
       {loading && posts.length === 0 && <div className="post-list"><Skeleton /><Skeleton /><Skeleton /></div>}
