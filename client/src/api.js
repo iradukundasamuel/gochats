@@ -61,6 +61,13 @@ export const api = {
   notices: () => request("/notices"),
   readNotices: () => request("/notices/read", { method: "POST" }),
 
+  activity: () => request("/activity"),
+  readActivity: (upTo) => request("/activity/read", { method: "POST", body: { upTo } }),
+
+  pushKey: () => request("/push/key"),
+  pushSubscribe: (subscription) => request("/push/subscribe", { method: "POST", body: { subscription } }),
+  pushUnsubscribe: (endpoint) => request("/push/unsubscribe", { method: "POST", body: { endpoint } }),
+
   badges: () => request("/badges"),
   markPostsSeen: () => request("/seen/posts", { method: "POST" }),
 

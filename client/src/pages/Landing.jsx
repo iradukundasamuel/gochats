@@ -5,7 +5,7 @@ import ThemeToggle from "../components/ThemeToggle";
 const features = [
   { icon: "chat", title: "Instant chats", text: "Message any friend, send photos, and edit or delete what you sent." },
   { icon: "feed", title: "24-hour posts", text: "Share a post with text or a photo. Friends can like and comment, and it disappears after 24 hours." },
-  { icon: "users", title: "Follow & follow back", text: "Follow people you like and follow back the ones who follow you." },
+  { icon: "users", title: "Follow & follow back", text: "Follow people to see their status, and follow back the ones who follow you." },
   { icon: "status", title: "Status updates", text: "Post a photo or coloured text status and see who viewed it." },
   { icon: "camera", title: "Your own profile", text: "Add a profile picture and a short about line so friends know it's you." },
   { icon: "moon", title: "Light & dark", text: "A clean look in both modes, following your device or your choice." }

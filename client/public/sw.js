@@ -36,3 +36,38 @@ self.addEventListener("fetch", (e) => {
     )
   );
 });
+
+/* ----- notifications (sent by the server even when GoChat is closed) ----- */
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { /* ignore */ }
+  e.waitUntil((async () => {
+    // If GoChat is open and in front, the app already shows it live: stay quiet.
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (wins.some((w) => w.visibilityState === "visible" && w.focused)) return;
+    await self.registration.showNotification(data.title || "GoChat", {
+      body: data.body || "",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: data.tag,
+      renotify: !!data.tag,
+      data: { url: data.url || "/app/activity" }
+    });
+  })());
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/app/activity";
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of wins) {
+      if (new URL(w.url).origin === location.origin) {
+        await w.focus();
+        if ("navigate" in w) await w.navigate(url).catch(() => {});
+        return;
+      }
+    }
+    await self.clients.openWindow(url);
+  })());
+});

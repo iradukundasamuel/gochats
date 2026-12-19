@@ -9,6 +9,32 @@ import Icon from "./Icon";
 import ThemeToggle from "./ThemeToggle";
 import { StreamProvider } from "../stream";
 import { Badge, BadgeProvider, useBadges } from "../badges";
+import { enablePush, pushAvailable, pushPermission, syncPush } from "../push";
+
+const ASKED = "gc-push-asked";
+const wasAsked = () => { try { return !!localStorage.getItem(ASKED); } catch { return false; } };
+const markAsked = () => { try { localStorage.setItem(ASKED, "1"); } catch { /* ignore */ } };
+
+// "Turn on notifications?" bar, shown once. The browser's own Allow/Block question appears when the person taps Allow.
+function NotifyAsk() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    syncPush();
+    if (pushPermission() !== "default" || wasAsked()) return;
+    pushAvailable().then(setShow);
+  }, []);
+  if (!show) return null;
+  const hide = () => { markAsked(); setShow(false); };
+  return (
+    <div className="banner info">
+      <span>Turn on notifications to know when someone messages you, follows you, likes or comments, or views your status.</span>
+      <span className="banner-actions">
+        <button className="btn btn-sm btn-primary" onClick={async () => { try { await enablePush(); } catch { /* shown in Settings */ } hide(); }}>Allow</button>
+        <button className="btn btn-sm btn-ghost" onClick={hide}>Not now</button>
+      </span>
+    </div>
+  );
+}
 
 function Banners() {
   const [quota, setQuota] = useState(null);
@@ -33,6 +59,7 @@ function Banners() {
 
   return (
     <>
+      <NotifyAsk />
       {notices.map((n) => (
         <div className="banner info" key={n.id}>
           <span>{n.text}</span>
@@ -61,10 +88,10 @@ function ShellInner() {
   const inChat = /^\/app\/chats\/\d+/.test(pathname);
 
   const links = [
+    { to: "/app/feed", icon: "feed", label: "Posts", badge: badges.posts + badges.status },
     { to: "/app/chats", icon: "chat", label: "Chats", badge: badges.chats },
-    { to: "/app/feed", icon: "feed", label: "Posts", badge: badges.posts },
     { to: "/app/people", icon: "users", label: "People" },
-    { to: "/app/status", icon: "status", label: "Status", badge: badges.status },
+    { to: "/app/activity", icon: "bell", label: "Alerts", badge: badges.activity },
     { to: "/app/settings", icon: "settings", label: "Settings" },
     ...(user.isAdmin ? [{ to: "/app/admin", icon: "shield", label: "Admin" }] : [])
   ];

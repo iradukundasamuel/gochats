@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useAuth, useTheme } from "../context";
 import Avatar from "../components/Avatar";
@@ -6,10 +6,62 @@ import Icon from "../components/Icon";
 import Footer from "../components/Footer";
 import { Link } from "react-router-dom";
 import { useInstall } from "../install";
+import { disablePush, enablePush, pushAvailable, pushEnabled, pushPermission, pushSupported } from "../push";
 
 function Msg({ note }) {
   if (!note) return null;
   return <div className={`alert ${note.ok ? "ok" : ""}`}>{note.text}</div>;
+}
+
+function NotificationsCard() {
+  const [available, setAvailable] = useState(false);
+  const [on, setOn] = useState(false);
+  const [note, setNote] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const permission = pushPermission();
+
+  useEffect(() => {
+    pushAvailable().then(setAvailable);
+    pushEnabled().then(setOn);
+  }, []);
+
+  async function turnOn() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await enablePush();
+      setOn(result === "granted");
+      if (result === "denied") setNote({ text: "Notifications are blocked for GoChat. Allow them in your browser or phone settings, then try again." });
+      else if (result === "granted") setNote({ ok: true, text: "Notifications are on." });
+    } catch (err) {
+      setNote({ text: err.message });
+    } finally { setBusy(false); }
+  }
+  async function turnOff() {
+    setBusy(true);
+    await disablePush();
+    setOn(false);
+    setNote({ ok: true, text: "Notifications are off on this device." });
+    setBusy(false);
+  }
+
+  return (
+    <section className="card">
+      <h3>Notifications</h3>
+      {!pushSupported() && <p className="muted">This browser cannot show notifications. On iPhone, tap Share, then Add to Home Screen, and open GoChat from there.</p>}
+      {pushSupported() && !available && <p className="muted">Notifications are not switched on for this server yet.</p>}
+      {pushSupported() && available && (
+        <>
+          <p className="muted">Get a notification on this device for new messages, follows, follow backs, likes, comments and status views, even when GoChat is closed.</p>
+          {permission === "denied" && <p className="muted">They are blocked in your browser settings. Allow them there to turn this on.</p>}
+          {on
+            ? <button className="btn btn-ghost" onClick={turnOff} disabled={busy}>Turn off on this device</button>
+            : <button className="btn btn-primary" onClick={turnOn} disabled={busy || permission === "denied"}>Turn on notifications</button>}
+          <Msg note={note} />
+        </>
+      )}
+    </section>
+  );
 }
 
 export default function Settings() {
@@ -138,6 +190,8 @@ export default function Settings() {
             ))}
           </div>
         </section>
+
+        <NotificationsCard />
 
         <section className="card">
           <h3>Get the app</h3>

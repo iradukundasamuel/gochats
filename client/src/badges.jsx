@@ -3,8 +3,8 @@ import { useLocation } from "react-router-dom";
 import { api } from "./api";
 import { useStream } from "./stream";
 
-// Numbers shown on the menu: unread messages, new posts, new statuses.
-const BadgeCtx = createContext({ badges: { chats: 0, posts: 0, status: 0 }, refresh: () => {} });
+// Numbers shown on the menu: unread messages, new posts, new statuses, new alerts.
+const BadgeCtx = createContext({ badges: { chats: 0, posts: 0, status: 0, activity: 0 }, refresh: () => {} });
 export const useBadges = () => useContext(BadgeCtx);
 
 // 1..9 as they are, anything bigger shows "9+"
@@ -13,7 +13,7 @@ export const badgeText = (n) => (n > 9 ? "9+" : String(n));
 export function BadgeProvider({ children }) {
   const { subscribe } = useStream();
   const { pathname } = useLocation();
-  const [badges, setBadges] = useState({ chats: 0, posts: 0, status: 0 });
+  const [badges, setBadges] = useState({ chats: 0, posts: 0, status: 0, activity: 0 });
   const onFeed = pathname.startsWith("/app/feed");
   const onFeedRef = useRef(onFeed);
   onFeedRef.current = onFeed;
@@ -35,11 +35,11 @@ export function BadgeProvider({ children }) {
 
   // instant update when a message, post or status arrives
   useEffect(() => subscribe((ev) => {
-    if (ev.type === "message" || ev.type === "post" || ev.type === "status") refresh();
+    if (ev.type === "message" || ev.type === "post" || ev.type === "status" || ev.type === "notification") refresh();
   }), [subscribe, refresh]);
 
   // number in the browser tab and on the installed app icon
-  const total = badges.chats + badges.posts + badges.status;
+  const total = badges.chats + badges.posts + badges.status + (badges.activity || 0);
   useEffect(() => {
     document.title = total > 0 ? `(${badgeText(total)}) GoChat` : "GoChat";
     if (navigator.setAppBadge) {

@@ -38,7 +38,7 @@ export function Login() {
     try {
       const { user } = await api.login(form);
       setUser(user);
-      navigate("/app/chats", { replace: true });
+      navigate("/app/feed", { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -211,7 +211,7 @@ export function Signup() {
       Object.entries(human).forEach(([k, v]) => fd.append(k, v));
       const r = await api.registerStart(fd);
       setUser(r.user);
-      navigate("/app/chats", { replace: true });
+      navigate("/app/feed", { replace: true });
     } catch (err) {
       setError(err.message);
       if (err.data?.captchaFailed) setAttempt((a) => a + 1); // new picture / reset the check

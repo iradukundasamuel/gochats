@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api } from "./api";
+import { disablePush } from "./push";
 
 const AuthCtx = createContext(null);
 const ThemeCtx = createContext(null);
@@ -12,6 +13,7 @@ export function AuthProvider({ children }) {
     api.me().then((d) => setUser(d.user)).catch(() => setUser(null));
   }, []);
   const logout = useCallback(async () => {
+    await disablePush(); // this browser must stop getting this account's notifications
     await api.logout().catch(() => {});
     setUser(null);
   }, []);

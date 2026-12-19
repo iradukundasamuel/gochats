@@ -126,6 +126,33 @@ CREATE TABLE IF NOT EXISTS notices (
   INDEX idx_notices_user (user_id)
 );
 
+-- activity: alerts (followed you, followed you back, liked, commented, viewed your status)
+CREATE TABLE IF NOT EXISTS activity (
+  activity_id INT         NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id     INT         NOT NULL,  -- who gets the alert
+  actor_id    INT         NOT NULL,  -- who did it
+  type        VARCHAR(20) NOT NULL,  -- follow | follow_back | like | comment | status_view
+  post_id     INT         NOT NULL DEFAULT 0,
+  status_id   INT         NOT NULL DEFAULT 0,
+  comment_id  INT         NOT NULL DEFAULT 0,
+  text        VARCHAR(120) NULL,
+  is_read     TINYINT     NOT NULL DEFAULT 0,
+  created_at  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_activity (user_id, actor_id, type, post_id, status_id, comment_id),
+  INDEX idx_activity_user (user_id, is_read)
+);
+
+-- push_subscriptions: browsers and phones that allowed notifications
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint_hash CHAR(64)       NOT NULL PRIMARY KEY,
+  user_id       INT            NOT NULL,
+  endpoint      VARCHAR(1000)  NOT NULL,
+  p256dh        VARCHAR(200)   NOT NULL,
+  auth          VARCHAR(100)   NOT NULL,
+  created_at    TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_push_user (user_id)
+);
+
 -- verification_codes: the 6-digit code sent by email or SMS (only a hash is stored)
 CREATE TABLE IF NOT EXISTS verification_codes (
   user_id    INT         NOT NULL PRIMARY KEY,

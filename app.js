@@ -9,6 +9,8 @@ const crypto = require("crypto");
 const db = require("./database");
 const captcha = require("./captcha");
 const seo = require("./seo");
+const makeActivity = require("./activity");
+const makePush = require("./push");
 
 const app = express();
 app.set("trust proxy", 1); // behind Render's proxy: req.ip is the visitor's address
@@ -113,6 +115,10 @@ function broadcast(data, exceptId) {
         for (const res of set) res.write(line);
     }
 }
+
+// Alerts: follow, follow back, like, comment, status view. New ones are pushed live over the stream.
+const webPush = makePush(db, require("web-push"));
+const activity = makeActivity(db, pushEvent, webPush);
 
 /* ---------- "I am not a robot" check on signup ---------- */
 // Option 1 (recommended): Cloudflare Turnstile. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET.
@@ -310,15 +316,45 @@ app.get("/api/badges", requireAuth, async (req, res) => {
            AND p.created_at > (SELECT posts_seen_at FROM user_seen WHERE user_id = ?)`, [meId, meId]);
     const [status] = await db.query(
         `SELECT COUNT(*) AS n FROM statuses s
-         WHERE s.user_id IN (${MUTUAL}) AND s.created_at > (NOW() - INTERVAL 24 HOUR)
+         WHERE s.user_id IN (${FOLLOWING}) AND s.created_at > (NOW() - INTERVAL 24 HOUR)
            AND NOT EXISTS (SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = ?)`, [meId, meId]);
-    res.json({ chats: Number(chats[0].n), posts: Number(posts[0].n), status: Number(status[0].n) });
+    res.json({ chats: Number(chats[0].n), posts: Number(posts[0].n), status: Number(status[0].n), activity: await activity.unread(meId) });
 });
 
 // the person opened the Posts page: everything up to now is "seen"
 app.post("/api/seen/posts", requireAuth, async (req, res) => {
     await db.query(
         "INSERT INTO user_seen (user_id, posts_seen_at) VALUES (?, NOW()) ON DUPLICATE KEY UPDATE posts_seen_at = NOW()", [req.session.user_id]);
+    res.json({ ok: true });
+});
+
+/* ---------- phone / browser notifications ---------- */
+app.get("/api/push/key", requireAuth, (req, res) => res.json({ key: webPush.enabled ? webPush.publicKey : null }));
+app.post("/api/push/subscribe", requireAuth, async (req, res) => {
+    const ok = await webPush.subscribe(req.session.user_id, req.body.subscription);
+    res.status(ok ? 200 : 400).json(ok ? { ok: true } : { message: "Invalid subscription" });
+});
+app.post("/api/push/unsubscribe", requireAuth, async (req, res) => {
+    await webPush.unsubscribe(req.session.user_id, req.body.endpoint);
+    res.json({ ok: true });
+});
+
+/* ---------- alerts ---------- */
+app.get("/api/activity", requireAuth, async (req, res) => {
+    const rows = await activity.list(req.session.user_id);
+    res.json({
+        items: rows.map((r) => ({
+            id: r.id, type: r.type, postId: r.post_id || null, statusId: r.status_id || null,
+            text: r.text || r.post_preview || "", read: !!r.is_read, createdAt: r.created_at,
+            actor: publicUser({ user_id: r.actor_id, firstname: r.firstname, lastname: r.lastname, avatar_path: r.avatar_path, about: r.about })
+        })),
+        unread: await activity.unread(req.session.user_id)
+    });
+});
+
+// The person is looking at these alerts: mark them (up to the newest one shown) as read.
+app.post("/api/activity/read", requireAuth, async (req, res) => {
+    await activity.markRead(req.session.user_id, req.body.upTo);
     res.json({ ok: true });
 });
 
@@ -422,6 +458,13 @@ app.post("/api/chats/:id", requireAuth, upload.single("image"), async (req, res)
     await db.query("INSERT INTO messages(receiver_m, receiver_id, message, sender_id, image_path, reply_to) VALUES(?,?,?,?,?,?)",
         [contactOf(other), other.user_id, message, meId, relPath(req.file), replyTo]);
     pushEvent(other.user_id, { type: "message", from: meId });
+    const me = await getUser(meId);
+    webPush.sendTo(other.user_id, {
+        title: me ? `${me.firstname} ${me.lastname}`.trim() : "GoChat",
+        body: message || "Sent you a photo",
+        url: `/app/chats/${meId}`,
+        tag: `chat-${meId}`
+    });
     res.json({ ok: true });
 });
 
@@ -445,15 +488,11 @@ app.delete("/api/messages/:id", requireAuth, async (req, res) => {
 /* ---------- status (WhatsApp-style 24h posts) ---------- */
 const ACTIVE = "s.created_at > (NOW() - INTERVAL 24 HOUR)";
 
-// A status can be seen only by people connected by a follow AND a follow back (and by its owner).
-// MUTUAL(?) = the people who follow each other with user ?
-const MUTUAL = `SELECT f1.following_id FROM follows f1
-    JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
-    WHERE f1.follower_id = ?`;
-async function areMutual(a, b) {
-    const [rows] = await db.query(
-        `SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
-         WHERE f1.follower_id = ? AND f1.following_id = ?`, [a, b]);
+// A status can be seen by the people who follow its owner (and by the owner).
+// FOLLOWING(?) = the people user ? follows, so their statuses are the ones user ? can see
+const FOLLOWING = `SELECT following_id FROM follows WHERE follower_id = ?`;
+async function follows(follower, owner) {
+    const [rows] = await db.query("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", [follower, owner]);
     return rows.length > 0;
 }
 
@@ -461,9 +500,9 @@ app.get("/api/statuses", requireAuth, async (req, res) => {
     const meId = req.session.user_id;
     const [rows] = await db.query(
         `SELECT s.status_id AS id, s.user_id, s.type, s.content_path AS image, s.caption, s.bg, s.created_at,
-            (SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.status_id) AS views,
+            (SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id IN (SELECT follower_id FROM follows WHERE following_id = s.user_id)) AS views,
             EXISTS(SELECT 1 FROM status_views v WHERE v.status_id = s.status_id AND v.viewer_id = ?) AS viewed
-         FROM statuses s WHERE ${ACTIVE} AND (s.user_id = ? OR s.user_id IN (${MUTUAL})) ORDER BY s.created_at ASC`, [meId, meId, meId]);
+         FROM statuses s WHERE ${ACTIVE} AND (s.user_id = ? OR s.user_id IN (${FOLLOWING})) ORDER BY s.created_at ASC`, [meId, meId, meId]);
 
     const ids = [...new Set(rows.map((r) => r.user_id))];
     const users = new Map();
@@ -498,18 +537,17 @@ app.post("/api/statuses", requireAuth, upload.single("image"), async (req, res) 
     if (!req.file && !caption) return res.status(400).json({ message: "Add a photo or some text." });
     await db.query("INSERT INTO statuses(user_id, type, content_path, caption, bg) VALUES(?,?,?,?,?)",
         [req.session.user_id, req.file ? "image" : "text", relPath(req.file), caption || null, req.file ? null : bg]);
-    const [friends] = await db.query(
-        `SELECT f1.following_id AS id FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.following_id AND f2.following_id = f1.follower_id
-         WHERE f1.follower_id = ?`, [req.session.user_id]);
-    friends.forEach((f) => pushEvent(f.id, { type: "status", from: req.session.user_id }));
+    const [followers] = await db.query("SELECT follower_id AS id FROM follows WHERE following_id = ?", [req.session.user_id]);
+    followers.forEach((f) => pushEvent(f.id, { type: "status", from: req.session.user_id }));
     res.json({ ok: true });
 });
 
 app.post("/api/statuses/:id/view", requireAuth, async (req, res) => {
     const [rows] = await db.query("SELECT user_id FROM statuses WHERE status_id = ?", [req.params.id]);
     if (rows.length && rows[0].user_id !== req.session.user_id) {
-        if (!(await areMutual(req.session.user_id, rows[0].user_id))) return res.status(403).json({ message: "Not allowed" });
-        await db.query("INSERT IGNORE INTO status_views(status_id, viewer_id) VALUES(?,?)", [req.params.id, req.session.user_id]);
+        if (!(await follows(req.session.user_id, rows[0].user_id))) return res.status(403).json({ message: "Not allowed" });
+        const [seen] = await db.query("INSERT IGNORE INTO status_views(status_id, viewer_id) VALUES(?,?)", [req.params.id, req.session.user_id]);
+        if (seen.affectedRows) await activity.notify({ userId: rows[0].user_id, actorId: req.session.user_id, type: "status_view", statusId: Number(req.params.id) });
     }
     res.json({ ok: true });
 });
@@ -518,8 +556,8 @@ app.get("/api/statuses/:id/viewers", requireAuth, async (req, res) => {
     const [rows] = await db.query("SELECT user_id FROM statuses WHERE status_id = ?", [req.params.id]);
     if (!rows.length || rows[0].user_id !== req.session.user_id) return res.status(403).json({ message: "Not allowed" });
     const [viewers] = await db.query(
-        "SELECT u.*, v.viewed_at FROM status_views v JOIN users u ON u.user_id = v.viewer_id WHERE v.status_id = ? ORDER BY v.viewed_at DESC",
-        [req.params.id]);
+        `SELECT u.*, v.viewed_at FROM status_views v JOIN users u ON u.user_id = v.viewer_id WHERE v.status_id = ? AND v.viewer_id IN (SELECT follower_id FROM follows WHERE following_id = ?) ORDER BY v.viewed_at DESC`,
+        [req.params.id, req.session.user_id]);
     res.json({ viewers: viewers.map((u) => ({ ...publicUser(u), viewedAt: u.viewed_at })) });
 });
 
@@ -528,6 +566,7 @@ app.delete("/api/statuses/:id", requireAuth, async (req, res) => {
     if (!rows.length || rows[0].user_id !== req.session.user_id) return res.status(403).json({ message: "Not allowed" });
     await db.query("DELETE FROM status_views WHERE status_id = ?", [req.params.id]);
     await db.query("DELETE FROM statuses WHERE status_id = ?", [req.params.id]);
+    await activity.remove({ status_id: Number(req.params.id) });
     removeFile(rows[0].content_path);
     res.json({ ok: true });
 });
@@ -539,6 +578,7 @@ async function purgeExpiredStatuses() {
         const ids = old.map((o) => o.status_id);
         await db.query("DELETE FROM status_views WHERE status_id IN (?)", [ids]);
         await db.query("DELETE FROM statuses WHERE status_id IN (?)", [ids]);
+        await activity.remove({ status_id: ids });
         old.forEach((o) => removeFile(o.content_path));
     } catch (e) {
         console.error("Status cleanup failed:", e.message);
@@ -605,6 +645,7 @@ async function removePost(id) {
     await db.query("DELETE FROM post_likes WHERE post_id = ?", [id]);
     await db.query("DELETE FROM post_comments WHERE post_id = ?", [id]);
     await db.query("DELETE FROM posts WHERE post_id = ?", [id]);
+    await activity.remove({ post_id: Number(id) });
     if (rows[0]) removeFile(rows[0].image_path);
 }
 
@@ -625,8 +666,14 @@ app.post("/api/posts/:id/like", requireAuth, async (req, res) => {
     const meId = req.session.user_id;
     if (!(await activePost(id))) return res.status(404).json({ message: "This post is no longer available." });
     const [existing] = await db.query("SELECT 1 FROM post_likes WHERE post_id = ? AND user_id = ?", [id, meId]);
-    if (existing.length) await db.query("DELETE FROM post_likes WHERE post_id = ? AND user_id = ?", [id, meId]);
-    else await db.query("INSERT IGNORE INTO post_likes(post_id, user_id) VALUES(?,?)", [id, meId]);
+    const [owner] = await db.query("SELECT user_id FROM posts WHERE post_id = ?", [id]);
+    if (existing.length) {
+        await db.query("DELETE FROM post_likes WHERE post_id = ? AND user_id = ?", [id, meId]);
+        await activity.remove({ type: "like", actor_id: meId, post_id: Number(id) });
+    } else {
+        await db.query("INSERT IGNORE INTO post_likes(post_id, user_id) VALUES(?,?)", [id, meId]);
+        if (owner[0]) await activity.notify({ userId: owner[0].user_id, actorId: meId, type: "like", postId: Number(id) });
+    }
     const [c] = await db.query("SELECT COUNT(*) AS n FROM post_likes WHERE post_id = ?", [id]);
     res.json({ liked: !existing.length, likes: Number(c[0].n) });
 });
@@ -645,7 +692,9 @@ app.post("/api/posts/:id/comments", requireAuth, async (req, res) => {
     const content = (req.body.content || "").trim().slice(0, 500);
     if (!content) return res.status(400).json({ message: "Write a comment first." });
     if (!(await activePost(req.params.id))) return res.status(404).json({ message: "This post is no longer available." });
-    await db.query("INSERT INTO post_comments(post_id, user_id, content) VALUES(?,?,?)", [req.params.id, req.session.user_id, content]);
+    const [added] = await db.query("INSERT INTO post_comments(post_id, user_id, content) VALUES(?,?,?)", [req.params.id, req.session.user_id, content]);
+    const [owner] = await db.query("SELECT user_id FROM posts WHERE post_id = ?", [req.params.id]);
+    if (owner[0]) await activity.notify({ userId: owner[0].user_id, actorId: req.session.user_id, type: "comment", postId: Number(req.params.id), commentId: added.insertId, text: content });
     res.json({ ok: true });
 });
 
@@ -656,6 +705,7 @@ app.delete("/api/comments/:id", requireAuth, async (req, res) => {
     const meId = req.session.user_id;
     if (!rows.length || (rows[0].user_id !== meId && rows[0].owner !== meId)) return res.status(403).json({ message: "Not allowed" });
     await db.query("DELETE FROM post_comments WHERE comment_id = ?", [req.params.id]);
+    await activity.remove({ comment_id: Number(req.params.id) });
     res.json({ ok: true });
 });
 
@@ -717,13 +767,17 @@ app.post("/api/follow/:id", requireAuth, async (req, res) => {
     if (target === req.session.user_id) return res.status(400).json({ message: "You cannot follow yourself." });
     if (!(await getUser(target))) return res.status(404).json({ message: "User not found" });
     await db.query("INSERT IGNORE INTO follows(follower_id, following_id) VALUES(?,?)", [req.session.user_id, target]);
-    pushEvent(target, { type: "status", from: req.session.user_id }); // they may now see each other's status
+    // If they already follow me, this is a follow back.
+    const [theyFollowMe] = await db.query("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", [target, req.session.user_id]);
+    await activity.notify({ userId: target, actorId: req.session.user_id, type: theyFollowMe.length ? "follow_back" : "follow" });
+    pushEvent(req.session.user_id, { type: "status", from: target }); // I may now see their status (refreshes my other devices)
     res.json({ ok: true });
 });
 
 app.delete("/api/follow/:id", requireAuth, async (req, res) => {
     await db.query("DELETE FROM follows WHERE follower_id = ? AND following_id = ?", [req.session.user_id, req.params.id]);
-    pushEvent(req.params.id, { type: "status", from: req.session.user_id });
+    await activity.remove({ user_id: Number(req.params.id), actor_id: req.session.user_id, type: ["follow", "follow_back"] });
+    pushEvent(req.session.user_id, { type: "status", from: Number(req.params.id) });
     res.json({ ok: true });
 });
 
@@ -822,7 +876,7 @@ async function enforceMessageLimits() {
 }
 
 async function housekeeping() {
-    for (const job of [purgeExpiredStatuses, purgeExpiredPosts, enforceMessageLimits]) {
+    for (const job of [purgeExpiredStatuses, purgeExpiredPosts, enforceMessageLimits, activity.cleanup]) {
         try { await job(); } catch (e) { console.error(`${job.name} failed:`, e.message); }
     }
 }

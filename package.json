@@ -7,6 +7,7 @@
     "start": "node app.js",
     "dev": "nodemon app.js",
     "client": "npm --prefix client run dev",
+    "vapid": "web-push generate-vapid-keys",
     "build": "npm --prefix client install --include=dev && npm --prefix client run build"
   },
   "keywords": [],
@@ -20,7 +21,8 @@
     "express": "^5.2.1",
     "express-session": "^1.19.0",
     "multer": "^2.2.0",
-    "mysql2": "^3.22.5"
+    "mysql2": "^3.22.5",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

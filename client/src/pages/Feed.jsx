@@ -4,6 +4,7 @@ import { useAuth } from "../context";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import ImageViewer from "../components/ImageViewer";
+import StoriesBar from "../components/StoriesBar";
 import { fmtAgo, fmtExpires } from "../utils";
 
 const PAGE = 10;
@@ -298,6 +299,7 @@ export default function Feed() {
   return (
     <div className="page feed-page" ref={pageRef} onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 700)}>
       <div className="pane-head"><h2>Posts</h2></div>
+      <StoriesBar />
       <NewPost onPosted={() => { loadFirst(); toTop(); }} />
       <div className="segmented">
         <button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>Everyone</button>

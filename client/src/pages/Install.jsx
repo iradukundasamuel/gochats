@@ -46,10 +46,10 @@ export default function Install() {
   return (
     <div className="install-page">
       <header className="landing-nav">
-        <Link to={user ? "/app/chats" : "/"} className="brand"><img src="/logo.png" alt="" /> GoChat</Link>
+        <Link to={user ? "/app/feed" : "/"} className="brand"><img src="/logo.png" alt="" /> GoChat</Link>
         <div className="landing-actions">
           <ThemeToggle />
-          {user ? <Link to="/app/chats" className="btn btn-ghost">Open chats</Link> : <Link to="/login" className="btn btn-ghost">Log in</Link>}
+          {user ? <Link to="/app/feed" className="btn btn-ghost">Open GoChat</Link> : <Link to="/login" className="btn btn-ghost">Log in</Link>}
         </div>
       </header>
 

@@ -75,7 +75,7 @@ export default function People() {
           <button key={id} className={tab === id ? "on" : ""} onClick={() => { setTab(id); setLoading(true); }}>{label}</button>
         ))}
       </div>
-      <p className="people-note">Follow someone. When they follow you back, you can see each other's status.</p>
+      <p className="people-note">Follow someone to see their status. People who follow you can see yours.</p>
 
       {loading && <p className="muted pad">Loading…</p>}
 

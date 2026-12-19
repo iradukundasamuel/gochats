@@ -3,7 +3,7 @@
   "short_name": "GoChat",
   "description": "Chat with friends and share status updates.",
   "id": "/",
-  "start_url": "/app/chats",
+  "start_url": "/app/feed",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
@@ -16,7 +16,7 @@
     { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Chats", "url": "/app/chats" },
-    { "name": "Status", "url": "/app/status" }
+    { "name": "Posts", "url": "/app/feed" },
+    { "name": "Chats", "url": "/app/chats" }
   ]
 }

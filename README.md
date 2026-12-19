@@ -11,6 +11,7 @@ Express + MySQL/TiDB backend (JSON API) with a React (Vite) front end.
 - Profile photo and "about" line
 - Posts with likes and comments. Every post is deleted automatically after 24 hours.
 - Follow and follow back, with Followers / Following lists
+- Notifications on phones and browsers: run `npm run vapid` once, then set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT (for example mailto:you@example.com) in .env or in your host's environment settings. Without the keys the feature stays hidden.
 - Message limit: a person with more than MESSAGE_LIMIT sent messages is warned and gets GRACE_DAYS to delete some. If they do not, GoChat deletes their oldest messages and leaves a notice.
 - 24-hour status updates (photo or text) with viewers list
 - Light, dark and system mode

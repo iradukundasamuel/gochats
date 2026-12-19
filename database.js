@@ -156,6 +156,33 @@ async function ensureSchema() {
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_notices_user (user_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+        // activity: alerts for follows, follow backs, likes, comments and status views
+        await pool.query(`CREATE TABLE IF NOT EXISTS activity (
+            activity_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            actor_id INT NOT NULL,
+            type VARCHAR(20) NOT NULL,
+            post_id INT NOT NULL DEFAULT 0,
+            status_id INT NOT NULL DEFAULT 0,
+            comment_id INT NOT NULL DEFAULT 0,
+            text VARCHAR(120) NULL,
+            is_read TINYINT NOT NULL DEFAULT 0,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_activity (user_id, actor_id, type, post_id, status_id, comment_id),
+            INDEX idx_activity_user (user_id, is_read)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+        // push_subscriptions: browsers/phones that allowed notifications
+        await pool.query(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+            endpoint_hash CHAR(64) NOT NULL PRIMARY KEY,
+            user_id INT NOT NULL,
+            endpoint VARCHAR(1000) NOT NULL,
+            p256dh VARCHAR(200) NOT NULL,
+            auth VARCHAR(100) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_push_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     } catch (error) {
         console.error("Database schema initialization failed:", error.message);
         throw error;
